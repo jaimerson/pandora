@@ -24,11 +24,17 @@ pub struct Located {
 pub fn locate(dir: &Path) -> Result<Located> {
     let nested = dir.join(".devcontainer").join("devcontainer.json");
     if nested.is_file() {
-        return Ok(Located { file: nested, hash_root: dir.join(".devcontainer") });
+        return Ok(Located {
+            file: nested,
+            hash_root: dir.join(".devcontainer"),
+        });
     }
     let flat = dir.join(".devcontainer.json");
     if flat.is_file() {
-        return Ok(Located { hash_root: flat.clone(), file: flat });
+        return Ok(Located {
+            hash_root: flat.clone(),
+            file: flat,
+        });
     }
     bail!(
         "no devcontainer config in {}\nexpected .devcontainer/devcontainer.json or .devcontainer.json",
@@ -37,8 +43,8 @@ pub fn locate(dir: &Path) -> Result<Located> {
 }
 
 pub fn read(file: &Path) -> Result<Value> {
-    let raw = std::fs::read_to_string(file)
-        .with_context(|| format!("cannot read {}", file.display()))?;
+    let raw =
+        std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
     parse_jsonc(&raw).with_context(|| format!("invalid JSON in {}", file.display()))
 }
 
@@ -189,14 +195,20 @@ pub fn make_override(original: &Value, inp: &OverrideInput) -> Value {
     cfg.insert("image".into(), json!(inp.image));
     cfg.insert(
         "workspaceMount".into(),
-        json!(format!("source={},target={},type=volume", volume_name(inp.session), inp.workdir)),
+        json!(format!(
+            "source={},target={},type=volume",
+            volume_name(inp.session),
+            inp.workdir
+        )),
     );
     cfg.insert("workspaceFolder".into(), json!(inp.workdir));
 
     if let Some(sock) = inp.ssh_agent {
         let mounts = cfg.entry("mounts").or_insert_with(|| json!([]));
         if let Some(list) = mounts.as_array_mut() {
-            list.push(json!(format!("source={sock},target={AGENT_IN_CONTAINER},type=bind")));
+            list.push(json!(format!(
+                "source={sock},target={AGENT_IN_CONTAINER},type=bind"
+            )));
         }
         let env = cfg.entry("containerEnv").or_insert_with(|| json!({}));
         if let Some(map) = env.as_object_mut() {
@@ -295,20 +307,31 @@ mod tests {
             "postCreateCommand": "make setup",
             "mounts": ["source=a,target=/a,type=volume"]
         });
-        let o = make_override(&orig, &OverrideInput {
-            image: "reg/app:abc",
-            session: "s1",
-            workdir: "/workspaces/app",
-            repo_url: "git@h:o/app.git",
-            host_dir: "/home/u/app",
-            ssh_agent: Some("/tmp/agent.sock"),
-        });
+        let o = make_override(
+            &orig,
+            &OverrideInput {
+                image: "reg/app:abc",
+                session: "s1",
+                workdir: "/workspaces/app",
+                repo_url: "git@h:o/app.git",
+                host_dir: "/home/u/app",
+                ssh_agent: Some("/tmp/agent.sock"),
+            },
+        );
         assert_eq!(o["image"], "reg/app:abc");
         assert!(o.get("build").is_none() && o.get("features").is_none());
         // Hooks and mounts come from the image metadata; repeating them would double them.
         assert!(o.get("postCreateCommand").is_none());
-        assert_eq!(o["workspaceMount"], "source=pandora-s1-work,target=/workspaces/app,type=volume");
-        let ra: Vec<&str> = o["runArgs"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        assert_eq!(
+            o["workspaceMount"],
+            "source=pandora-s1-work,target=/workspaces/app,type=volume"
+        );
+        let ra: Vec<&str> = o["runArgs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
         assert!(ra.contains(&"--cap-add=SYS_PTRACE"));
         assert!(!ra.contains(&"mine"));
         assert!(ra.contains(&"--name=pandora-s1"));

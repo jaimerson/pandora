@@ -31,10 +31,16 @@ pub fn run(name: &str, public: bool) -> Result<()> {
     std::fs::create_dir_all(&draft)?;
     println!("» drafting in {}", draft.display());
 
-    let kickoff = format!("I want to create a new project called `{name}`. Let's figure out its devcontainer setup.");
+    let kickoff = format!(
+        "I want to create a new project called `{name}`. Let's figure out its devcontainer setup."
+    );
     let status = Cmd::new("claude")
         .current_dir(&draft)
-        .args(["--append-system-prompt", INTERVIEW, "--allowedTools=Read,Write,Edit"])
+        .args([
+            "--append-system-prompt",
+            INTERVIEW,
+            "--allowedTools=Read,Write,Edit",
+        ])
         .arg(kickoff)
         .live_status()?;
     if !status.success() {
@@ -42,7 +48,10 @@ pub fn run(name: &str, public: bool) -> Result<()> {
     }
 
     let located = devcontainer::locate(&draft).with_context(|| {
-        format!("Claude did not write a devcontainer config; the draft is kept in {}", draft.display())
+        format!(
+            "Claude did not write a devcontainer config; the draft is kept in {}",
+            draft.display()
+        )
     })?;
     devcontainer::read(&located.file)
         .with_context(|| format!("fix the config in {} and re-run", draft.display()))?;

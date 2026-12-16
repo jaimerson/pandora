@@ -44,11 +44,23 @@ pandora targets Linux (including WSL2) and macOS.
 
 ## Setup
 
-### Build and install
+### Install or update
 
 ```sh
-cargo install --path .
+curl -fsSL https://raw.githubusercontent.com/jaimerson/pandora/main/install.sh | bash
 ```
+
+This downloads the latest release for your OS and CPU, checks its SHA-256 checksum, and installs it to `~/.local/bin/pandora`. Run the same command again to update. Supported platforms: Linux and WSL (static musl builds) and macOS, each on x86_64 and arm64.
+
+Options are passed as environment variables to `bash`:
+
+```sh
+# a specific release, somewhere else
+curl -fsSL https://raw.githubusercontent.com/jaimerson/pandora/main/install.sh \
+  | PANDORA_VERSION=v0.1.7 PANDORA_INSTALL_DIR=/usr/local/bin bash
+```
+
+To build from source instead: `cargo install --path .`
 
 ### Guided setup (recommended)
 
@@ -179,7 +191,29 @@ There is no egress firewall: sessions can reach the internet.
 ## Limitations
 
 - A Dockerfile build context outside `.devcontainer/` cannot be built from a sparse clone.
-- Docker Compose based devcontainer configs are not supported.
+- Docker Compose based devcontainer configs (`dockerComposeFile`) are not supported. This is deliberate: **a session's devcontainer should run its own services.** Install databases, caches and queues into the image and start them in `postStartCommand`:
+
+  ```dockerfile
+  # .devcontainer/Dockerfile
+  FROM mcr.microsoft.com/devcontainers/base:bookworm
+  RUN apt-get update && apt-get install -y --no-install-recommends postgresql redis-server
+  ```
+
+  ```jsonc
+  // .devcontainer/devcontainer.json
+  {
+    "build": { "dockerfile": "Dockerfile" },
+    "postStartCommand": "sudo service postgresql start && sudo service redis-server start",
+    "forwardPorts": [5432, 6379]
+  }
+  ```
+
+  Keeping everything in one container is what makes each session self-contained:
+  - one image to cache;
+  - one container to stop, resume or purge;
+  - no services shared or clashing between parallel sessions.
+
+  pandora's per-session container name, network and workspace volume are set through `runArgs` and `workspaceMount`. The devcontainer CLI ignores both for Compose configs, so pandora could not isolate a Compose session anyway. `pandora init` already sets up new projects this way.
 
 ## Developing pandora
 
@@ -190,3 +224,17 @@ pandora clone <owner>/pandora && cd pandora && pandora start dev
 ```
 
 Run the checks with `cargo test` and `cargo clippy --all-targets -- -D warnings`.
+
+### Releases
+
+`.github/workflows/ci.yml` runs on every pull request and every push to `main`:
+
+1. **check**: `cargo fmt --check`, clippy with warnings as errors, the test suite, and a syntax check of `install.sh`.
+2. **build**: static Linux binaries (musl) and macOS binaries, each for x86_64 and arm64, packaged as `pandora-<target>.tar.gz` with a `.sha256` checksum.
+3. **release** (pushes to `main` only): publishes a GitHub release with generated notes, all archives and `install.sh` attached. The tag is `vMAJOR.MINOR.PATCH`:
+   - `MAJOR.MINOR` comes from `Cargo.toml`.
+   - `PATCH` is one more than the highest existing tag for that `MAJOR.MINOR`, or `0` if there is none.
+
+   So every merge produces the next patch release. For a minor or major release, bump the version in `Cargo.toml` and commit it together with the updated `Cargo.lock` (run `cargo build` after the bump). For example, `1.0.0` makes the next merge `v1.0.0`, then `v1.0.1`, and so on.
+
+The version is stamped into the binary at build time, so `pandora --version` shows the release tag.

@@ -14,9 +14,20 @@ pub fn open(window_name: &str, session_tag: &str, command: &str) -> Result<()> {
     let inside = std::env::var_os("TMUX").is_some_and(|v| !v.is_empty());
     let id = if inside {
         Cmd::new("tmux")
-            .args(["new-window", "-P", "-F", "#{window_id}", "-n", window_name, command])
+            .args([
+                "new-window",
+                "-P",
+                "-F",
+                "#{window_id}",
+                "-n",
+                window_name,
+                command,
+            ])
             .read()?
-    } else if Cmd::new("tmux").args(["has-session", "-t", HOME_SESSION]).succeeds() {
+    } else if Cmd::new("tmux")
+        .args(["has-session", "-t", HOME_SESSION])
+        .succeeds()
+    {
         Cmd::new("tmux")
             .args(["new-window", "-d", "-P", "-F", "#{window_id}", "-t"])
             .arg(format!("{HOME_SESSION}:"))
@@ -24,15 +35,30 @@ pub fn open(window_name: &str, session_tag: &str, command: &str) -> Result<()> {
             .read()?
     } else {
         Cmd::new("tmux")
-            .args(["new-session", "-d", "-P", "-F", "#{window_id}", "-s", HOME_SESSION, "-n", window_name, command])
+            .args([
+                "new-session",
+                "-d",
+                "-P",
+                "-F",
+                "#{window_id}",
+                "-s",
+                HOME_SESSION,
+                "-n",
+                window_name,
+                command,
+            ])
             .read()?
     };
     let _ = Cmd::new("tmux")
         .args(["set-option", "-w", "-t", &id, TAG, session_tag])
         .read();
     if !inside {
-        Cmd::new("tmux").args(["select-window", "-t", &id]).succeeds();
-        Cmd::new("tmux").args(["attach-session", "-t", HOME_SESSION]).live()?;
+        Cmd::new("tmux")
+            .args(["select-window", "-t", &id])
+            .succeeds();
+        Cmd::new("tmux")
+            .args(["attach-session", "-t", HOME_SESSION])
+            .live()?;
     }
     Ok(())
 }
@@ -50,7 +76,10 @@ pub fn all_windows_for(session: &str) -> Vec<String> {
 
 fn tagged(keep: impl Fn(&str) -> bool) -> Vec<String> {
     let fmt = format!("#{{window_id}} #{{{TAG}}}");
-    let Ok(out) = Cmd::new("tmux").args(["list-windows", "-a", "-F", &fmt]).read() else {
+    let Ok(out) = Cmd::new("tmux")
+        .args(["list-windows", "-a", "-F", &fmt])
+        .read()
+    else {
         return Vec::new();
     };
     out.lines()
@@ -61,9 +90,14 @@ fn tagged(keep: impl Fn(&str) -> bool) -> Vec<String> {
 }
 
 pub fn send_keys(target: &str, keys: &[&str]) {
-    let _ = Cmd::new("tmux").args(["send-keys", "-t", target]).args(keys).read();
+    let _ = Cmd::new("tmux")
+        .args(["send-keys", "-t", target])
+        .args(keys)
+        .read();
 }
 
 pub fn send_text(target: &str, text: &str) {
-    let _ = Cmd::new("tmux").args(["send-keys", "-l", "-t", target, text]).read();
+    let _ = Cmd::new("tmux")
+        .args(["send-keys", "-l", "-t", target, text])
+        .read();
 }

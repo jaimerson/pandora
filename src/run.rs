@@ -18,7 +18,12 @@ pub struct Cmd {
 
 impl Cmd {
     pub fn new(program: &str) -> Self {
-        Cmd { program: program.to_string(), args: Vec::new(), dir: None, input: None }
+        Cmd {
+            program: program.to_string(),
+            args: Vec::new(),
+            dir: None,
+            input: None,
+        }
     }
 
     pub fn arg(mut self, a: impl Into<OsString>) -> Self {
@@ -76,8 +81,14 @@ impl Cmd {
     pub fn capture(&self) -> Result<Captured> {
         let mut c = self.build();
         c.stdout(Stdio::piped()).stderr(Stdio::piped());
-        c.stdin(if self.input.is_some() { Stdio::piped() } else { Stdio::null() });
-        let mut child = c.spawn().with_context(|| format!("could not launch `{}`", self.program))?;
+        c.stdin(if self.input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
+        let mut child = c
+            .spawn()
+            .with_context(|| format!("could not launch `{}`", self.program))?;
         if let Some(data) = &self.input {
             let mut sink = child.stdin.take().expect("stdin was piped");
             sink.write_all(data)?;
@@ -153,7 +164,8 @@ pub fn on_path(bin: &str) -> Option<PathBuf> {
 /// Quote a string for POSIX `sh`.
 pub fn sh_quote(s: &str) -> String {
     if !s.is_empty()
-        && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@,+%".contains(c))
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./=:@,+%".contains(c))
     {
         return s.to_string();
     }
@@ -162,7 +174,11 @@ pub fn sh_quote(s: &str) -> String {
 
 /// Join argv into one shell-safe line.
 pub fn sh_join<S: AsRef<str>>(parts: &[S]) -> String {
-    parts.iter().map(|p| sh_quote(p.as_ref())).collect::<Vec<_>>().join(" ")
+    parts
+        .iter()
+        .map(|p| sh_quote(p.as_ref()))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]

@@ -10,7 +10,13 @@ pub fn tag_for(registry: Option<&str>, repo: &str, fingerprint: &str) -> String 
     let clean: String = repo
         .to_lowercase()
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
     match registry {
         Some(r) => format!("{r}/{clean}-devcontainer:{fingerprint}"),
@@ -48,7 +54,12 @@ pub fn ensure(e: &Ensure) -> Result<()> {
         .arg(e.workspace)
         .arg("--config")
         .arg(&e.located.file)
-        .args(["--image-name", e.tag, "--additional-features", EXTRA_FEATURES])
+        .args([
+            "--image-name",
+            e.tag,
+            "--additional-features",
+            EXTRA_FEATURES,
+        ])
         .live()
         .context("devcontainer build failed")?;
 
@@ -62,7 +73,9 @@ pub fn ensure(e: &Ensure) -> Result<()> {
 }
 
 fn exists_locally(tag: &str) -> bool {
-    Cmd::new("docker").args(["image", "inspect", tag]).succeeds()
+    Cmd::new("docker")
+        .args(["image", "inspect", tag])
+        .succeeds()
 }
 
 /// Convenience used by `start`.
@@ -77,7 +90,10 @@ mod tests {
 
     #[test]
     fn tags() {
-        assert_eq!(tag_for(Some("ghcr.io/me"), "My App", "ab12"), "ghcr.io/me/my-app-devcontainer:ab12");
+        assert_eq!(
+            tag_for(Some("ghcr.io/me"), "My App", "ab12"),
+            "ghcr.io/me/my-app-devcontainer:ab12"
+        );
         assert_eq!(tag_for(None, "app", "ab12"), "pandora-local/app:ab12");
     }
 }

@@ -28,7 +28,11 @@ pub fn ask(question: &str, default: Option<&str>) -> Result<String> {
     }
     std::io::stdout().flush()?;
     let a = read_line()?;
-    Ok(if a.is_empty() { default.unwrap_or_default().to_string() } else { a })
+    Ok(if a.is_empty() {
+        default.unwrap_or_default().to_string()
+    } else {
+        a
+    })
 }
 
 pub fn confirm(question: &str, default_yes: bool) -> Result<bool> {

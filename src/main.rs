@@ -37,7 +37,12 @@ fn dispatch(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Update => git::pull_sparse(&std::env::current_dir()?),
-        Command::Start { session, branch, no_push, rebuild } => session::start(session::StartOpts {
+        Command::Start {
+            session,
+            branch,
+            no_push,
+            rebuild,
+        } => session::start(session::StartOpts {
             session,
             branch,
             push: !no_push,
@@ -45,7 +50,11 @@ fn dispatch(cli: Cli) -> Result<()> {
         }),
         Command::Resume { session } => session::resume(&session),
         Command::Shell { session } => session::shell(&session),
-        Command::Stop { session, force, prune } => session::stop(&session, force, prune),
+        Command::Stop {
+            session,
+            force,
+            prune,
+        } => session::stop(&session, force, prune),
         Command::Purge { session } => session::purge(&session),
         Command::List => session::list(),
         Command::Port { action } => match action {
@@ -63,7 +72,10 @@ fn dispatch(cli: Cli) -> Result<()> {
                     println!("no forwards");
                 }
                 for f in all {
-                    println!("{:<20} localhost:{:<6} → {:<6} {}", f.session, f.host, f.target, f.state);
+                    println!(
+                        "{:<20} localhost:{:<6} → {:<6} {}",
+                        f.session, f.host, f.target, f.state
+                    );
                 }
                 Ok(())
             }

@@ -21,10 +21,15 @@ impl Pkg {
         if cfg!(target_os = "macos") && on_path("brew").is_some() {
             return Some(Pkg::Brew);
         }
-        [("apt-get", Pkg::Apt), ("dnf", Pkg::Dnf), ("pacman", Pkg::Pacman), ("brew", Pkg::Brew)]
-            .into_iter()
-            .find(|(bin, _)| on_path(bin).is_some())
-            .map(|(_, p)| p)
+        [
+            ("apt-get", Pkg::Apt),
+            ("dnf", Pkg::Dnf),
+            ("pacman", Pkg::Pacman),
+            ("brew", Pkg::Brew),
+        ]
+        .into_iter()
+        .find(|(bin, _)| on_path(bin).is_some())
+        .map(|(_, p)| p)
     }
 
     /// Shell line installing the given packages.
@@ -41,7 +46,11 @@ impl Pkg {
 }
 
 fn is_root() -> bool {
-    Cmd::new("id").arg("-u").read().map(|u| u == "0").unwrap_or(false)
+    Cmd::new("id")
+        .arg("-u")
+        .read()
+        .map(|u| u == "0")
+        .unwrap_or(false)
 }
 
 /// Package names differ between distributions.
@@ -152,7 +161,9 @@ fn tools() -> Result<()> {
         let found = on_path(tool).is_some() || local_bin.join(tool).is_file();
         match (ok, found) {
             (true, true) => println!("        installed {tool}"),
-            (true, false) => println!("        installed, but `{tool}` is not on PATH yet; open a new shell"),
+            (true, false) => {
+                println!("        installed, but `{tool}` is not on PATH yet; open a new shell")
+            }
             _ => println!("        install failed; continue manually"),
         }
         if *tool == "devcontainer" && !path_contains(&local_bin) {
@@ -173,7 +184,9 @@ fn docker_access() -> Result<()> {
     if on_path("docker").is_none() {
         return Ok(());
     }
-    let info = Cmd::new("docker").args(["info", "--format", "{{.ServerVersion}}"]).capture()?;
+    let info = Cmd::new("docker")
+        .args(["info", "--format", "{{.ServerVersion}}"])
+        .capture()?;
     if info.ok {
         println!("  ok    docker daemon reachable");
         return Ok(());
@@ -194,10 +207,14 @@ fn docker_access() -> Result<()> {
 
 fn ssh_agent() -> Result<()> {
     heading(2, "SSH agent (used to clone inside sessions)");
-    let sock = std::env::var("SSH_AUTH_SOCK").ok().filter(|p| Path::new(p).exists());
+    let sock = std::env::var("SSH_AUTH_SOCK")
+        .ok()
+        .filter(|p| Path::new(p).exists());
     if sock.is_none() && !cfg!(target_os = "macos") {
         println!("  MISS  no agent: SSH_AUTH_SOCK is not set");
-        println!("        start one in your shell profile, e.g.  eval \"$(ssh-agent -s)\" && ssh-add");
+        println!(
+            "        start one in your shell profile, e.g.  eval \"$(ssh-agent -s)\" && ssh-add"
+        );
         return Ok(());
     }
     if Cmd::new("ssh-add").arg("-l").succeeds() {
@@ -218,14 +235,22 @@ fn configuration() -> Result<Settings> {
     println!("  file: {}", path.display());
 
     let guessed_owner = current.owner.clone().or_else(|| {
-        Cmd::new("gh").args(["api", "user", "--jq", ".login"]).read().ok()
+        Cmd::new("gh")
+            .args(["api", "user", "--jq", ".login"])
+            .read()
+            .ok()
     });
-    let owner = ask("  GitHub owner (user or org) for `clone <name>` / `init`", guessed_owner.as_deref())?;
+    let owner = ask(
+        "  GitHub owner (user or org) for `clone <name>` / `init`",
+        guessed_owner.as_deref(),
+    )?;
     let default_registry = current
         .registry
         .clone()
         .or_else(|| (!owner.is_empty()).then(|| format!("ghcr.io/{}", owner.to_lowercase())));
-    println!("  Image registry caches built images between sessions. Type `none` to keep images local.");
+    println!(
+        "  Image registry caches built images between sessions. Type `none` to keep images local."
+    );
     let registry = ask("  Registry", default_registry.as_deref())?;
     let registry = (!registry.is_empty() && registry != "none").then_some(registry);
 
@@ -240,7 +265,11 @@ fn configuration() -> Result<Settings> {
     Settings::load()
 }
 
-pub fn render_config(owner: Option<&str>, registry: Option<&str>, git_host: Option<&str>) -> String {
+pub fn render_config(
+    owner: Option<&str>,
+    registry: Option<&str>,
+    git_host: Option<&str>,
+) -> String {
     let q = |s: &str| toml::Value::String(s.to_string()).to_string();
     let mut out = String::from("# pandora settings (see `pandora setup`)\n");
     match owner {
@@ -260,7 +289,11 @@ pub fn render_config(owner: Option<&str>, registry: Option<&str>, git_host: Opti
 fn claude_token() -> Result<()> {
     heading(4, "Claude token");
     let path = config::config_dir().join("claude-token");
-    if let Some(existing) = std::fs::read_to_string(&path).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+    if let Some(existing) = std::fs::read_to_string(&path)
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+    {
         println!("  a token is already saved: {}", mask(&existing));
         if !confirm("  replace it?", false)? {
             return Ok(());
@@ -277,7 +310,12 @@ fn claude_token() -> Result<()> {
         println!("  nothing entered; skipped");
         return Ok(());
     }
-    if !token.starts_with("sk-ant-") && !confirm("  that does not look like a Claude token; save anyway?", false)? {
+    if !token.starts_with("sk-ant-")
+        && !confirm(
+            "  that does not look like a Claude token; save anyway?",
+            false,
+        )?
+    {
         return Ok(());
     }
     save_secret(&path, &token)?;
@@ -301,10 +339,15 @@ fn save_secret(path: &Path, value: &str) -> Result<()> {
 }
 
 fn registry_login(settings: &Settings) -> Result<()> {
-    let Some(reg) = settings.registry() else { return Ok(()) };
+    let Some(reg) = settings.registry() else {
+        return Ok(());
+    };
     let host = reg.split('/').next().unwrap_or(reg);
     let docker_cfg = config::home_dir().join(".docker/config.json");
-    if std::fs::read_to_string(docker_cfg).map(|c| c.contains(host)).unwrap_or(false) {
+    if std::fs::read_to_string(docker_cfg)
+        .map(|c| c.contains(host))
+        .unwrap_or(false)
+    {
         println!("\n  docker is already logged in to {host}");
         return Ok(());
     }
@@ -313,12 +356,26 @@ fn registry_login(settings: &Settings) -> Result<()> {
         return Ok(());
     }
     println!("\n  Pushing to ghcr.io needs a token with the `write:packages` scope.");
-    if !confirm("  add that scope to your gh login and log docker in with it?", true)? {
+    if !confirm(
+        "  add that scope to your gh login and log docker in with it?",
+        true,
+    )? {
         return Ok(());
     }
-    Cmd::new("gh").args(["auth", "refresh", "-h", "github.com", "-s", "write:packages"]).live()?;
+    Cmd::new("gh")
+        .args([
+            "auth",
+            "refresh",
+            "-h",
+            "github.com",
+            "-s",
+            "write:packages",
+        ])
+        .live()?;
     let token = Cmd::new("gh").args(["auth", "token"]).read()?;
-    let user = Cmd::new("gh").args(["api", "user", "--jq", ".login"]).read()?;
+    let user = Cmd::new("gh")
+        .args(["api", "user", "--jq", ".login"])
+        .read()?;
     Cmd::new("docker")
         .args(["login", "ghcr.io", "-u", &user, "--password-stdin"])
         .stdin_bytes(token.into_bytes())
@@ -353,7 +410,9 @@ mod tests {
     #[test]
     fn distro_package_names() {
         assert_eq!(package_names("gh", Pkg::Pacman), vec!["github-cli"]);
-        assert!(Pkg::Apt.install_line(&["tmux"]).contains("apt-get install -y tmux"));
+        assert!(Pkg::Apt
+            .install_line(&["tmux"])
+            .contains("apt-get install -y tmux"));
     }
 
     #[test]
@@ -361,7 +420,10 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let p = std::env::temp_dir().join(format!("pandora-secret-{}", std::process::id()));
         save_secret(&p, "x").unwrap();
-        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         std::fs::remove_file(p).unwrap();
     }
 }

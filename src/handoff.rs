@@ -22,7 +22,15 @@ done"#;
 
 fn claude_pids(session: &str) -> Vec<String> {
     Cmd::new("docker")
-        .args(["exec", "-u", "0", &container_name(session), "sh", "-c", FIND_CLAUDE])
+        .args([
+            "exec",
+            "-u",
+            "0",
+            &container_name(session),
+            "sh",
+            "-c",
+            FIND_CLAUDE,
+        ])
         .read()
         .map(|o| o.split_whitespace().map(str::to_string).collect())
         .unwrap_or_default()
@@ -85,7 +93,10 @@ pub fn save(session: &str, workdir: &str) {
         w = sh_quote(workdir),
         p = sh_quote(HANDOFF_PROMPT),
     );
-    println!("» saving session context (up to {}s)", HANDOFF_TIMEOUT.as_secs());
+    println!(
+        "» saving session context (up to {}s)",
+        HANDOFF_TIMEOUT.as_secs()
+    );
     match dc_sh(session, &prep).live_with_timeout(HANDOFF_TIMEOUT) {
         Ok(Some(st)) if st.success() => {}
         Ok(Some(st)) => eprintln!("warning: context save exited with {st}"),

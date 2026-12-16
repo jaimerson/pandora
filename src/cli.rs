@@ -1,9 +1,16 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
+/// Release builds stamp their version through `PANDORA_BUILD_VERSION`; local
+/// builds fall back to the crate version.
+pub const VERSION: &str = match option_env!("PANDORA_BUILD_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 /// Run Claude Code inside throwaway devcontainers, one tmux window per session.
 #[derive(Debug, Parser)]
-#[command(name = "pandora", version, about)]
+#[command(name = "pandora", version = VERSION, about)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
@@ -94,12 +101,24 @@ mod tests {
     #[test]
     fn parses_stop_prune() {
         let c = Cli::try_parse_from(["pandora", "stop", "s1", "--prune"]).unwrap();
-        assert!(matches!(c.command, Command::Stop { prune: true, force: false, .. }));
+        assert!(matches!(
+            c.command,
+            Command::Stop {
+                prune: true,
+                force: false,
+                ..
+            }
+        ));
     }
 
     #[test]
     fn parses_port_add() {
         let c = Cli::try_parse_from(["pandora", "port", "add", "s1", "3000:80"]).unwrap();
-        assert!(matches!(c.command, Command::Port { action: PortAction::Add { .. } }));
+        assert!(matches!(
+            c.command,
+            Command::Port {
+                action: PortAction::Add { .. }
+            }
+        ));
     }
 }

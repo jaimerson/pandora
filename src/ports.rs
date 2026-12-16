@@ -14,7 +14,11 @@ pub fn sidecar_name(session: &str, host_port: u16) -> String {
 
 /// Parse `3000` or `3000:8080` (host:container).
 pub fn parse_spec(spec: &str) -> Result<(u16, u16)> {
-    let parse = |s: &str| s.trim().parse::<u16>().with_context(|| format!("bad port `{s}`"));
+    let parse = |s: &str| {
+        s.trim()
+            .parse::<u16>()
+            .with_context(|| format!("bad port `{s}`"))
+    };
     match spec.split_once(':') {
         Some((h, c)) => Ok((parse(h)?, parse(c)?)),
         None => {
@@ -112,7 +116,10 @@ pub fn start_all(session: &str) {
 pub fn stop_all(session: &str) {
     let ids = ids(session);
     if !ids.is_empty() {
-        let _ = Cmd::new("docker").args(["stop", "-t", "1"]).args(&ids).read();
+        let _ = Cmd::new("docker")
+            .args(["stop", "-t", "1"])
+            .args(&ids)
+            .read();
     }
 }
 
