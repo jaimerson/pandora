@@ -1,0 +1,72 @@
+mod cli;
+mod config;
+mod devcontainer;
+mod doctor;
+mod git;
+mod handoff;
+mod image;
+mod init;
+mod ports;
+mod run;
+mod session;
+mod tmux;
+
+use anyhow::Result;
+use clap::Parser;
+
+use cli::{Cli, Command, PortAction};
+
+fn main() {
+    if let Err(e) = dispatch(Cli::parse()) {
+        eprintln!("pandora: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn dispatch(cli: Cli) -> Result<()> {
+    match cli.command {
+        Command::Init { name, public } => init::run(&name, public),
+        Command::Clone { repo, dir } => {
+            let settings = config::Settings::load()?;
+            let url = git::resolve_url(&repo, &settings)?;
+            let dest = dir.unwrap_or_else(|| git::repo_name(&url).into());
+            git::sparse_clone(&url, &dest)?;
+            println!("\nNext: cd {} && pandora start <session>", dest.display());
+            Ok(())
+        }
+        Command::Update => git::pull_sparse(&std::env::current_dir()?),
+        Command::Start { session, branch, no_push, rebuild } => session::start(session::StartOpts {
+            session,
+            branch,
+            push: !no_push,
+            rebuild,
+        }),
+        Command::Resume { session } => session::resume(&session),
+        Command::Shell { session } => session::shell(&session),
+        Command::Stop { session, force, prune } => session::stop(&session, force, prune),
+        Command::Purge { session } => session::purge(&session),
+        Command::List => session::list(),
+        Command::Port { action } => match action {
+            PortAction::Add { session, spec } => {
+                let info = session::find(&session)?;
+                if !info.is_some_and(|i| i.running) {
+                    anyhow::bail!("`{session}` is not running");
+                }
+                let (h, c) = ports::parse_spec(&spec)?;
+                ports::add(&session, h, c)
+            }
+            PortAction::List { session } => {
+                let all = ports::list(session.as_deref())?;
+                if all.is_empty() {
+                    println!("no forwards");
+                }
+                for f in all {
+                    println!("{:<20} localhost:{:<6} → {:<6} {}", f.session, f.host, f.target, f.state);
+                }
+                Ok(())
+            }
+            PortAction::Remove { session, host_port } => ports::remove(&session, host_port),
+        },
+        Command::Doctor => doctor::run(),
+    }
+}

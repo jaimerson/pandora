@@ -1,0 +1,12 @@
+{
+  "name": "pandora-dev",
+  "image": "mcr.microsoft.com/devcontainers/rust:1-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "lts" },
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {},
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  // tmux + the devcontainer CLI let pandora be exercised end-to-end in here.
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux && npm install -g @devcontainers/cli && cargo fetch",
+  "remoteUser": "vscode"
+}

@@ -1,0 +1,103 @@
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+/// Run Claude Code inside throwaway devcontainers, one tmux window per session.
+#[derive(Debug, Parser)]
+#[command(name = "pandora", version, about)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Interview with Claude to scaffold a new repo, then sparse-clone it here.
+    Init {
+        name: String,
+        /// Create a public GitHub repository (private by default).
+        #[arg(long)]
+        public: bool,
+    },
+    /// Sparse-clone a repo, checking out only its devcontainer config.
+    Clone {
+        /// `name`, `owner/name`, or a git URL.
+        repo: String,
+        dir: Option<PathBuf>,
+    },
+    /// Pull the latest devcontainer config into a sparse clone.
+    Update,
+    /// Start a new session from the devcontainer config in this directory.
+    Start {
+        session: String,
+        /// Branch to use inside the container (default: current host branch).
+        #[arg(long)]
+        branch: Option<String>,
+        /// Build locally but do not push the image to the registry.
+        #[arg(long)]
+        no_push: bool,
+        /// Ignore cached images and build again.
+        #[arg(long)]
+        rebuild: bool,
+    },
+    /// Get back into a stopped session (or reopen its Claude window).
+    Resume { session: String },
+    /// Open a shell in a running session.
+    Shell { session: String },
+    /// Stop a session after letting Claude save its context.
+    Stop {
+        session: String,
+        /// Skip the context save and stop right away.
+        #[arg(long)]
+        force: bool,
+        /// Remove everything afterwards (same as `purge`).
+        #[arg(long)]
+        prune: bool,
+    },
+    /// Delete a session's container, workspace volume, network and forwards.
+    Purge { session: String },
+    /// Show sessions.
+    #[command(alias = "ls")]
+    List,
+    /// Forward host ports to a session.
+    Port {
+        #[command(subcommand)]
+        action: PortAction,
+    },
+    /// Check that required tools are installed and configured.
+    Doctor,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PortAction {
+    /// Forward `HOST[:CONTAINER]` from localhost into the session.
+    Add { session: String, spec: String },
+    /// List forwards.
+    #[command(alias = "ls")]
+    List { session: Option<String> },
+    /// Remove a forward by host port.
+    #[command(alias = "rm")]
+    Remove { session: String, host_port: u16 },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn definition_is_valid() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn parses_stop_prune() {
+        let c = Cli::try_parse_from(["pandora", "stop", "s1", "--prune"]).unwrap();
+        assert!(matches!(c.command, Command::Stop { prune: true, force: false, .. }));
+    }
+
+    #[test]
+    fn parses_port_add() {
+        let c = Cli::try_parse_from(["pandora", "port", "add", "s1", "3000:80"]).unwrap();
+        assert!(matches!(c.command, Command::Port { action: PortAction::Add { .. } }));
+    }
+}
