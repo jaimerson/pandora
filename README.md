@@ -4,7 +4,7 @@
 
 <h1 align="center">pandora</h1>
 
-<p align="center"><em>Open the box, let the bot out, keep it in the box.</em></p>
+<p align="center"><em>"But with her hands she raised the jar’s great lid, released all these, devising grievous cares for men."</em><br>— Hesiod, <em>Works and Days</em></p>
 
 ---
 
@@ -235,6 +235,6 @@ Run the checks with `cargo test` and `cargo clippy --all-targets -- -D warnings`
    - `MAJOR.MINOR` comes from `Cargo.toml`.
    - `PATCH` is one more than the highest existing tag for that `MAJOR.MINOR`, or `0` if there is none.
 
-   So every merge produces the next patch release. For a minor or major release, bump the version in `Cargo.toml` and commit it together with the updated `Cargo.lock` (run `cargo build` after the bump). For example, `1.0.0` makes the next merge `v1.0.0`, then `v1.0.1`, and so on.
+   A merge only produces a release if something that ships changed since the last tag: `src/`, `build.rs`, `Cargo.toml`, `Cargo.lock`, `.cargo/` or `install.sh`. Docs, assets, the devcontainer and CI config changes still run the checks but don't publish a version. For a minor or major release, bump the version in `Cargo.toml` and commit it together with the updated `Cargo.lock` (run `cargo build` after the bump). For example, `1.0.0` makes the next merge `v1.0.0`, then `v1.0.1`, and so on.
 
 The version is stamped into the binary at build time, so `pandora --version` shows the release tag.
