@@ -6,7 +6,7 @@ use std::net::TcpListener;
 use crate::devcontainer::{container_name, network_name};
 use crate::run::Cmd;
 
-const SOCAT_IMAGE: &str = "alpine/socat:1.8.0.1";
+pub const SOCAT_IMAGE: &str = "alpine/socat:1.8.0.1";
 
 pub fn sidecar_name(session: &str, host_port: u16) -> String {
     format!("pandora-{session}-port-{host_port}")

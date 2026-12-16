@@ -494,9 +494,24 @@ pub fn purge(session: &str) -> Result<()> {
         ])
         .read()?;
     let mut ids: Vec<String> = ids.lines().map(str::to_string).collect();
+    // `devcontainer up` derives a per-container `vsc-…-uid` image; drop it with the session.
+    let derived: Vec<String> = ids
+        .iter()
+        .filter_map(|id| {
+            Cmd::new("docker")
+                .args(["inspect", "-f", "{{.Config.Image}}", id])
+                .read()
+                .ok()
+        })
+        .filter(|img| img.starts_with("vsc-") && img.contains("-uid"))
+        .collect();
     ids.extend(ports::ids(session));
     if !ids.is_empty() {
         Cmd::new("docker").args(["rm", "-f"]).args(&ids).read()?;
+    }
+    for img in derived {
+        // Fails harmlessly if another container still uses it.
+        let _ = Cmd::new("docker").args(["rmi", &img]).capture();
     }
     let _ = Cmd::new("docker")
         .args(["volume", "rm", &volume_name(session)])

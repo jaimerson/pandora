@@ -43,7 +43,10 @@ impl Settings {
     }
 
     pub fn registry(&self) -> Option<&str> {
-        self.registry.as_deref().map(|r| r.trim_end_matches('/'))
+        self.registry
+            .as_deref()
+            .map(|r| r.trim().trim_end_matches('/'))
+            .filter(|r| !r.is_empty() && !r.eq_ignore_ascii_case("none"))
     }
 
     /// Configured owner, falling back to the logged-in `gh` user.

@@ -11,12 +11,13 @@ mod prompt;
 mod run;
 mod session;
 mod setup;
+mod storage;
 mod tmux;
 
 use anyhow::Result;
 use clap::Parser;
 
-use cli::{Cli, Command, PortAction};
+use cli::{CacheAction, Cli, Command, PortAction, SystemAction};
 
 fn main() {
     if let Err(e) = dispatch(Cli::parse()) {
@@ -83,5 +84,12 @@ fn dispatch(cli: Cli) -> Result<()> {
         },
         Command::Doctor => doctor::run(),
         Command::Setup => setup::run(),
+        Command::Stats => storage::stats(),
+        Command::Cache {
+            action: CacheAction::Prune { yes },
+        } => storage::cache_prune(yes),
+        Command::System {
+            action: SystemAction::Prune { force },
+        } => storage::system_prune(force),
     }
 }

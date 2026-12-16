@@ -74,6 +74,18 @@ pub enum Command {
     Doctor,
     /// Interactive first-time setup: install tools, write config, store the Claude token.
     Setup,
+    /// Show disk usage of sessions, workspaces and cached images.
+    Stats,
+    /// Manage the local image cache.
+    Cache {
+        #[command(subcommand)]
+        action: CacheAction,
+    },
+    /// Machine-wide maintenance.
+    System {
+        #[command(subcommand)]
+        action: SystemAction,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -88,6 +100,26 @@ pub enum PortAction {
     Remove { session: String, host_port: u16 },
 }
 
+#[derive(Debug, Subcommand)]
+pub enum CacheAction {
+    /// Remove cached images not used by any session.
+    Prune {
+        /// Do not ask for confirmation.
+        #[arg(short, long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SystemAction {
+    /// Delete ALL sessions, workspaces, cached images and pandora state on this machine.
+    Prune {
+        /// Skip the typed confirmation (dangerous).
+        #[arg(long)]
+        force: bool,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +128,24 @@ mod tests {
     #[test]
     fn definition_is_valid() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn parses_prune_commands() {
+        let c = Cli::try_parse_from(["pandora", "cache", "prune", "-y"]).unwrap();
+        assert!(matches!(
+            c.command,
+            Command::Cache {
+                action: CacheAction::Prune { yes: true }
+            }
+        ));
+        let c = Cli::try_parse_from(["pandora", "system", "prune"]).unwrap();
+        assert!(matches!(
+            c.command,
+            Command::System {
+                action: SystemAction::Prune { force: false }
+            }
+        ));
     }
 
     #[test]

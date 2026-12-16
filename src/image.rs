@@ -59,7 +59,9 @@ pub fn ensure(e: &Ensure) -> Result<()> {
             e.tag,
             "--additional-features",
             EXTRA_FEATURES,
+            "--label",
         ])
+        .arg(format!("{}=true", crate::storage::IMAGE_LABEL))
         .live()
         .context("devcontainer build failed")?;
 

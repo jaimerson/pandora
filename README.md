@@ -159,6 +159,26 @@ To start a brand-new project, `pandora init my-app` has Claude interview you abo
 | `list` | Lists sessions with their state, repo and forwarded ports. |
 | `port add <session> HOST[:CONTAINER]` | Forwards `127.0.0.1:HOST` on the host into the session. |
 | `port ls [session]` / `port rm <session> HOST` | Lists or removes forwards. |
+| `stats` | Shows disk usage per session (container and workspace), the image cache, pandora state, and Docker's build cache. |
+| `cache prune [-y]` | Removes cached images that no session uses, after asking for confirmation. Registry copies stay. |
+| `system prune [--force]` | **Deletes everything pandora created on this machine.** You must type `delete everything` to confirm. |
+
+## Disk usage and cleanup
+
+Each session costs:
+- its container's writable layer;
+- its workspace volume (the clone, dependencies and build output);
+- an image. Images are shared between sessions of the same repo and config.
+
+`pandora stats` shows all of this. Shared image layers are counted once in the total.
+
+- **`pandora cache prune`** removes cached images that no session uses: old versions left behind when `.devcontainer/` changed, and images of repos you no longer work on. They come back from the registry, or are rebuilt, the next time they're needed. It reports the space actually freed. Layers still used by other images are not freed.
+- **`pandora system prune`** is the reset button. It shows a large warning listing every session (including any unpushed work inside them), image and volume it will delete, then asks you to type `delete everything`. It removes:
+  - all session containers, workspace volumes, networks and port forwards;
+  - the cached images and the port-forward helper image;
+  - pandora's state directory.
+
+  It keeps your config and Claude token, anything in remote registries, your GitHub repos and your local sparse clones. `--force` skips the prompt and is meant for scripts.
 
 ## How a session works
 
