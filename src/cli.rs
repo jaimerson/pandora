@@ -65,6 +65,8 @@ pub enum Command {
     },
     /// Check that required tools are installed and configured.
     Doctor,
+    /// Interactive first-time setup: install tools, write config, store the Claude token.
+    Setup,
 }
 
 #[derive(Debug, Subcommand)]

@@ -7,8 +7,10 @@ mod handoff;
 mod image;
 mod init;
 mod ports;
+mod prompt;
 mod run;
 mod session;
+mod setup;
 mod tmux;
 
 use anyhow::Result;
@@ -68,5 +70,6 @@ fn dispatch(cli: Cli) -> Result<()> {
             PortAction::Remove { session, host_port } => ports::remove(&session, host_port),
         },
         Command::Doctor => doctor::run(),
+        Command::Setup => setup::run(),
     }
 }

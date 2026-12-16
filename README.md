@@ -1,113 +1,192 @@
-# pandora
+<p align="center">
+  <img alt="pandora: a pixel-art jewellery box with a red-eyed robot peeking out" width="192" src="assets/logo.svg">
+</p>
 
-`pandora` runs Claude Code inside a throwaway devcontainer, with one tmux window for each session.
+<h1 align="center">pandora</h1>
 
-Each session gets:
+<p align="center"><em>Open the box, let the bot out, keep it in the box.</em></p>
+
+---
+
+## What it is
+
+`pandora` is a small command-line tool that runs [Claude Code](https://claude.com/claude-code) inside throwaway [devcontainers](https://containers.dev/).
+
+Each **session** gets:
 - its own container, built from the project's `.devcontainer` config;
-- a private Docker volume holding a fresh clone of the repo;
-- its own Docker network.
+- a fresh clone of the repository on a private Docker volume;
+- its own Docker network;
+- its own tmux window, running `claude --dangerously-skip-permissions`.
 
-Inside, Claude runs with `--dangerously-skip-permissions`. It can do anything in the container, but it cannot reach your host files.
+## Why
 
-```
-pandora clone acme/widget     # sparse clone: only .devcontainer/ is checked out
-cd widget
-pandora start fix-login       # build/pull image, clone inside, open Claude in tmux
-pandora port add fix-login 3000
-pandora stop fix-login        # Claude saves its context, container stops
-pandora resume fix-login      # same container, Claude picks up where it left off
-pandora stop fix-login --prune
-```
+Letting an agent run without permission prompts is fast but risky on your own machine. pandora puts the agent in a box:
 
-## Install
+- **Isolation.** Claude can install packages, run services or wreck the filesystem, and none of it touches your host. The repo is cloned *inside* the container, so your local checkout is never mounted.
+- **Parallel work.** Every session is an independent container and clone, so you can run several tasks side by side without them interfering.
+- **Fast restarts.** Images are keyed by a hash of `.devcontainer/` and cached in a registry such as GHCR, so new sessions skip the build.
+- **No meta-repos.** `pandora clone` checks out *only* a repo's `.devcontainer/`. You don't need a separate repository whose only job is to hold a devcontainer config.
+- **Pause and resume.** `pandora stop` has Claude write down where it is before the container stops, and `pandora resume` picks the thread back up.
 
-```
+## Requirements
+
+| Tool | Why |
+|---|---|
+| Docker | runs session containers |
+| [devcontainer CLI](https://github.com/devcontainers/cli) (needs Node.js) | builds and starts containers from `devcontainer.json` |
+| git | sparse clones |
+| tmux | one window per session |
+| ssh-agent with your key loaded | clones inside the container over SSH |
+| `claude` | creates the auth token; used by `pandora init` |
+| `gh` | `pandora init`, owner lookup, GHCR login |
+
+pandora targets Linux (including WSL2) and macOS.
+
+## Setup
+
+### Build and install
+
+```sh
 cargo install --path .
-pandora doctor
 ```
 
-You need these on the host:
-- Docker
-- the devcontainer CLI (`npm i -g @devcontainers/cli`)
-- git and tmux
-- an ssh-agent with your key loaded
+### Guided setup (recommended)
 
-`pandora init` also needs `gh` and `claude`.
+```sh
+pandora setup
+```
 
-## Configuration
+The setup walks through four steps:
 
-`~/.config/pandora/config.toml`:
+1. **Tools**: checks each dependency and offers to install what is missing. It uses your package manager (apt, dnf, pacman or Homebrew), the official Docker and Claude Code install scripts, and `npm` for the devcontainer CLI, choosing a CLI version your Node.js supports. Each command is shown before it runs and needs your confirmation.
+2. **SSH agent**: checks that an agent is running with keys loaded.
+3. **Configuration**: asks for your GitHub owner and image registry, and writes `~/.config/pandora/config.toml`.
+4. **Claude token**: runs `claude setup-token` if you need one, then asks you to paste the token. The input is hidden; only the last four characters are shown. The token is saved to `~/.config/pandora/claude-token` with mode `600`.
+
+If you set a GHCR registry, setup also offers to log Docker in to it using your `gh` login. It finishes with `pandora doctor`.
+
+### Manual setup
+
+Everything `pandora setup` does can be done by hand.
+
+**`~/.config/pandora/config.toml`**
 
 ```toml
-owner = "your-github-user"     # for `pandora clone <name>` and `pandora init`
-registry = "ghcr.io/your-github-user"   # optional image cache
+# GitHub user or org used by `pandora clone <name>` and `pandora init`.
+# If unset, pandora asks `gh` who you are.
+owner = "your-github-user"
+
+# Optional image cache. Images are pulled from here and pushed after a build.
+# If unset, images stay local.
+registry = "ghcr.io/your-github-user"
+
+# Git host for shorthand repo names (default: github.com).
 # git_host = "github.com"
 ```
 
-You can also set `PANDORA_OWNER`, `PANDORA_REGISTRY` or `PANDORA_GIT_HOST` instead.
-- If `owner` is unset, pandora uses the user that `gh` is logged in as.
-- If `registry` is unset, images are kept locally only.
+The environment variables `PANDORA_OWNER`, `PANDORA_REGISTRY` and `PANDORA_GIT_HOST` override the file.
 
-To push images, log in first: `echo $TOKEN | docker login ghcr.io -u <user> --password-stdin`. The token needs the `write:packages` scope.
+**`~/.config/pandora/claude-token`**: a long-lived token for Claude inside sessions.
+
+```sh
+claude setup-token          # follow the browser flow and copy the token
+umask 077; mkdir -p ~/.config/pandora
+cat > ~/.config/pandora/claude-token   # paste, press Enter, then Ctrl-D
+```
+
+pandora uses the first of these it finds:
+1. `~/.config/pandora/claude-token`, or `$CLAUDE_CODE_OAUTH_TOKEN`;
+2. `$ANTHROPIC_API_KEY`;
+3. your host's `~/.claude/.credentials.json`.
+
+The host login is a last resort and tends to expire inside containers.
+
+**Registry login** (only if `registry` is set):
+
+```sh
+gh auth refresh -h github.com -s write:packages
+gh auth token | docker login ghcr.io -u <your-user> --password-stdin
+```
+
+**SSH agent**: sessions clone over SSH through your forwarded agent:
+
+```sh
+eval "$(ssh-agent -s)" && ssh-add
+```
+
+Run `pandora doctor` at any time to check all of the above.
+
+## Quick start
+
+```sh
+pandora clone acme/widget          # sparse clone: only .devcontainer/ is checked out
+cd widget
+pandora start fix-login            # build or pull the image, clone inside, open Claude in tmux
+pandora port add fix-login 3000    # localhost:3000 → port 3000 in the session
+pandora stop fix-login             # Claude saves its context, the container stops
+pandora resume fix-login           # same container, Claude picks up where it left off
+pandora stop fix-login --prune     # done: remove everything
+```
+
+To start a brand-new project, `pandora init my-app` has Claude interview you about the stack and write the devcontainer config. It then creates the GitHub repo and leaves a sparse clone in `./my-app`.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `init <name> [--public]` | Claude asks you about the project and writes a devcontainer config. pandora then creates the GitHub repo (private by default) and sparse-clones it into `./<name>`. |
-| `clone <repo> [dir]` | Sparse clone that only checks out `.devcontainer/` / `.devcontainer.json`. `<repo>` can be `name`, `owner/name` or a URL. |
+| `setup` | Interactive first-time setup. |
+| `doctor` | Reports tools, agent, credentials and registry login. |
+| `init <name> [--public]` | Claude-guided scaffolding of a new repo (private by default), followed by a sparse clone into `./<name>`. |
+| `clone <repo> [dir]` | Sparse clone of `.devcontainer/` / `.devcontainer.json`. `<repo>` can be `name`, `owner/name` or a URL. |
 | `update` | `git pull --ff-only` inside a sparse clone. |
-| `start <session> [--branch B] [--no-push] [--rebuild]` | Creates a new session from the current directory's config and opens Claude in a new tmux window. Fails if there is no devcontainer config or the session already exists. |
-| `resume <session>` | Restarts a stopped session and opens `claude --continue`. If the session is still running, it just reopens the window. |
+| `start <session> [--branch B] [--no-push] [--rebuild]` | Creates a new session from the current directory's config. Fails if there is no devcontainer config or the session already exists. |
+| `resume <session>` | Restarts a stopped session and reopens Claude with `--continue`. If the session is running, it just reopens the window. |
 | `shell <session>` | Opens a login shell in the session, in a new tmux window. |
-| `stop <session>` | Safe stop: see [How stop and resume work](#how-stop-and-resume-work). `--force` skips the context save, and `--prune` also purges. |
-| `purge <session>` | Removes the container, workspace volume, network, port forwards and windows. Warns if there is unpushed work. |
+| `stop <session> [--force] [--prune]` | Safe stop with a context save. `--force` skips the save; `--prune` also purges. |
+| `purge <session>` | Removes the container, workspace volume, network, port forwards and windows. |
 | `list` | Lists sessions with their state, repo and forwarded ports. |
-| `port add <session> HOST[:CONTAINER]` | Forwards `127.0.0.1:HOST` on the host to a port in the session. |
+| `port add <session> HOST[:CONTAINER]` | Forwards `127.0.0.1:HOST` on the host into the session. |
 | `port ls [session]` / `port rm <session> HOST` | Lists or removes forwards. |
-| `doctor` | Checks tools, ssh agent, credentials and registry login. |
 
-## How a session is built
+## How a session works
 
-1. **Image.** The tag is a hash of everything under `.devcontainer/`. pandora uses the local image if there is one. Otherwise it pulls from the registry. If neither exists, it runs `devcontainer build` with the Claude Code feature added, then pushes the result.
+1. **Image.** The tag is a hash of everything under `.devcontainer/`. pandora tries the local image first, then pulls from the registry. If neither exists, it runs `devcontainer build` with the Claude Code feature added, then pushes the result.
 2. **Container.** pandora runs `devcontainer up` with a generated override config. The override:
    - pins the image;
    - puts the workspace on a named volume instead of a host bind mount;
    - forwards the ssh-agent socket;
    - attaches the session network.
-3. **Code.** The repo's `origin` is cloned inside the container over SSH, and the branch you are on is checked out (or created).
+3. **Code.** The repo's `origin` is cloned inside the container, and your current branch is checked out (or created).
 4. **Hooks.** `onCreateCommand`, `postCreateCommand` and the other hooks run after the clone, so they can see the code.
-5. **Credentials.** pandora uses the first of these it finds:
-   - a long-lived token from `claude setup-token`, read from `~/.config/pandora/claude-token` or `$CLAUDE_CODE_OAUTH_TOKEN`;
-   - `$ANTHROPIC_API_KEY`;
-   - the Claude login from your host's `~/.claude/.credentials.json`.
+5. **Ports.** Each `forwardPorts` entry is forwarded automatically, through a small socat container on the session network.
 
-   The host login is the least reliable: it can expire inside the container, because the host and the container would keep rotating the same refresh token.
-6. **Ports.** `forwardPorts` entries are forwarded automatically, each through a small socat container.
-
-## How stop and resume work
-
-`pandora stop` saves Claude's context before stopping:
-1. It asks the interactive Claude to `/exit`.
-2. It runs a headless `claude --continue -p`, which writes the current goal, status, decisions and next steps to Claude's memory and to `.pandora/HANDOFF.md`. That file is git-ignored through `.git/info/exclude`.
-3. It stops the container. The container and its volume are kept, so transcripts, memory and uncommitted work all survive.
-
-`pandora resume` starts the container again and opens `claude --continue`, which first reads the handoff.
+**Stop and resume.**
+- `pandora stop`:
+  1. Asks the interactive Claude to `/exit`.
+  2. Runs a headless `claude --continue -p`, which saves the goal, status, decisions and next steps to Claude's memory and to `.pandora/HANDOFF.md`. The file is git-ignored locally.
+  3. Stops the container. Transcripts, memory and uncommitted work all survive.
+- `pandora resume` restarts the container and opens `claude --continue`, which reads the handoff first.
 
 ## Isolation
 
 The only host resources a session sees are:
 - the ssh-agent socket;
-- anything your project's own `devcontainer.json` mounts;
-- ports you forward.
+- whatever your project's own `devcontainer.json` mounts;
+- ports you forward explicitly.
 
-There is no egress firewall: a session can reach the internet.
+There is no egress firewall: sessions can reach the internet.
 
 ## Limitations
 
 - A Dockerfile build context outside `.devcontainer/` cannot be built from a sparse clone.
-- Docker Compose based configs are not supported.
+- Docker Compose based devcontainer configs are not supported.
 
 ## Developing pandora
 
-This repo has its own `.devcontainer` (Rust, Node, docker-in-docker, tmux and the devcontainer CLI), so you can work on pandora inside pandora: `pandora clone <owner>/pandora && cd pandora && pandora start dev`.
+This repo has its own `.devcontainer` (Rust, Node, docker-in-docker, tmux and the devcontainer CLI), so you can work on pandora inside pandora:
+
+```sh
+pandora clone <owner>/pandora && cd pandora && pandora start dev
+```
+
+Run the checks with `cargo test` and `cargo clippy --all-targets -- -D warnings`.

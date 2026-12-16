@@ -19,7 +19,7 @@ pub fn run() -> Result<()> {
     println!("tools:");
     for (bin, hint) in [
         ("docker", "install Docker"),
-        ("devcontainer", "npm install -g @devcontainers/cli"),
+        ("devcontainer", "run `pandora setup` to install it"),
         ("git", "install git"),
         ("tmux", "install tmux"),
         ("claude", "needed for `pandora init`"),
