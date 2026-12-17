@@ -23,8 +23,9 @@ need uname
 
 case "$(uname -s)" in
   Linux) platform="unknown-linux-musl" ;;
-  Darwin) platform="apple-darwin" ;;
-  *) fail "unsupported OS: $(uname -s) (Linux, WSL and macOS are supported)" ;;
+  Darwin) fail "no prebuilt macOS binaries; build from source instead:
+  https://github.com/${repo}#macos" ;;
+  *) fail "unsupported OS: $(uname -s) (Linux and WSL are supported; macOS builds from source)" ;;
 esac
 case "$(uname -m)" in
   x86_64 | amd64) arch="x86_64" ;;

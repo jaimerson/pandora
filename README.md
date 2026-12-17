@@ -40,7 +40,7 @@ Letting an agent run without permission prompts is fast but risky on your own ma
 | `claude` | creates the auth token; used by `pandora init` |
 | `gh` | `pandora init`, owner lookup, GHCR login |
 
-pandora targets Linux (including WSL2) and macOS.
+pandora runs on Linux (including WSL2) and macOS. Linux gets prebuilt binaries; on macOS you build it from source, see [macOS](#macos).
 
 ## Setup
 
@@ -50,7 +50,7 @@ pandora targets Linux (including WSL2) and macOS.
 curl -fsSL https://raw.githubusercontent.com/jaimerson/pandora/main/install.sh | bash
 ```
 
-This downloads the latest release for your OS and CPU, checks its SHA-256 checksum, and installs it to `~/.local/bin/pandora`. Run the same command again to update. Supported platforms: Linux and WSL (static musl builds) and macOS, each on x86_64 and arm64.
+This downloads the latest release for your OS and CPU, checks its SHA-256 checksum, and installs it to `~/.local/bin/pandora`. Run the same command again to update. Supported platforms: Linux and WSL (static musl builds), on x86_64 and arm64. On macOS the script stops and points you to [building from source](#macos).
 
 Options are passed as environment variables to `bash`:
 
@@ -61,6 +61,41 @@ curl -fsSL https://raw.githubusercontent.com/jaimerson/pandora/main/install.sh \
 ```
 
 To build from source instead: `cargo install --path .`
+
+### macOS
+
+There are no prebuilt macOS binaries, so you build pandora yourself. It takes a minute or two.
+
+1. **Compiler tools.** Install Apple's Command Line Tools, which provide the linker:
+
+   ```sh
+   xcode-select --install
+   ```
+
+2. **Rust 1.84 or newer**, through [rustup](https://rustup.rs):
+
+   ```sh
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+   ```
+
+3. **pandora.** This builds the latest release into `~/.local/bin/pandora`. Run the same command again to update:
+
+   ```sh
+   tag=$(curl -fsSL https://api.github.com/repos/jaimerson/pandora/releases/latest \
+     | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
+   PANDORA_BUILD_VERSION="${tag#v}" cargo install --locked --force \
+     --git https://github.com/jaimerson/pandora --tag "$tag" --root ~/.local
+   ```
+
+   `PANDORA_BUILD_VERSION` stamps the release number, so `pandora --version` matches the tag; cargo's own "Installed package" line shows the crate version, which is expected. Add `~/.local/bin` to your `PATH` if it isn't there already.
+
+4. **Docker Desktop.** pandora reaches your SSH keys through the agent socket Docker Desktop shares with containers (`/run/host-services/ssh-auth.sock`). Other Docker runtimes for macOS haven't been tested. Load your key into the macOS agent so sessions can clone:
+
+   ```sh
+   ssh-add --apple-use-keychain ~/.ssh/id_ed25519
+   ```
+
+5. **The rest.** Run `pandora setup`. It installs tmux, `gh`, Node.js and the devcontainer CLI with Homebrew, asking before each command.
 
 ### Guided setup (recommended)
 
@@ -259,7 +294,7 @@ Run the checks with `cargo test` and `cargo clippy --all-targets -- -D warnings`
 `.github/workflows/ci.yml` runs on every pull request and every push to `main`:
 
 1. **check**: `cargo fmt --check`, clippy with warnings as errors, the test suite, and a syntax check of `install.sh`.
-2. **build**: static Linux binaries (musl) and macOS binaries, each for x86_64 and arm64, packaged as `pandora-<target>.tar.gz` with a `.sha256` checksum.
+2. **build**: static Linux binaries (musl) for x86_64 and arm64, packaged as `pandora-<target>.tar.gz` with a `.sha256` checksum. There are no macOS builds: GitHub's macOS runners were slow to start often enough to hold up releases, so macOS users build from source.
 3. **release** (pushes to `main` only): publishes a GitHub release with generated notes, all archives and `install.sh` attached. The tag is `vMAJOR.MINOR.PATCH`:
    - `MAJOR.MINOR` comes from `Cargo.toml`.
    - `PATCH` is one more than the highest existing tag for that `MAJOR.MINOR`, or `0` if there is none.
