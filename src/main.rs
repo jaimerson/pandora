@@ -20,9 +20,21 @@ use clap::Parser;
 use cli::{CacheAction, Cli, Command, PortAction, SystemAction};
 
 fn main() {
+    restore_sigpipe();
     if let Err(e) = dispatch(Cli::parse()) {
         eprintln!("pandora: {e:#}");
         std::process::exit(1);
+    }
+}
+
+/// Rust ignores SIGPIPE, which turns `pandora stats | head` into a panic when the
+/// reader exits early. Restore the default so pandora just stops quietly, like
+/// other command-line tools.
+fn restore_sigpipe() {
+    // SAFETY: called once at startup before any threads exist; only changes
+    // the disposition of SIGPIPE back to the OS default.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
 }
 
