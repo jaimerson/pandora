@@ -4,7 +4,7 @@ use anyhow::{bail, Context, Result};
 use std::path::Path;
 
 use crate::config::Settings;
-use crate::run::Cmd;
+use crate::run::{sh_quote, Cmd};
 
 /// Pattern kept by the sparse checkout (non-cone mode, gitignore syntax).
 const SPARSE_PATTERNS: &[&str] = &["/.devcontainer/", "/.devcontainer.json"];
@@ -125,6 +125,37 @@ pub fn origin_url(dir: &Path) -> Result<String> {
         .context("this directory has no `origin` remote; pandora clones the repo from origin inside the container")
 }
 
+/// Settings carried from the host into a session's global git config.
+/// Only identity: the rest of a host config tends to name host-only paths
+/// (hooks, credential helpers) that would break git inside the container.
+const CARRIED_KEYS: &[&str] = &["user.name", "user.email"];
+
+/// The host's git identity as git resolves it in `dir`, so a repo-local
+/// override beats the global one.
+pub fn identity(dir: &Path) -> Vec<(String, String)> {
+    CARRIED_KEYS
+        .iter()
+        .filter_map(|k| {
+            Cmd::new("git")
+                .current_dir(dir)
+                .args(["config", "--get", k])
+                .read()
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .map(|v| (k.to_string(), v))
+        })
+        .collect()
+}
+
+/// Shell lines that apply `pairs` to the global git config.
+pub fn identity_script(pairs: &[(String, String)]) -> String {
+    use std::fmt::Write;
+    pairs.iter().fold(String::new(), |mut s, (k, v)| {
+        let _ = writeln!(s, "git config --global {} {}", sh_quote(k), sh_quote(v));
+        s
+    })
+}
+
 pub fn current_branch(dir: &Path) -> Option<String> {
     Cmd::new("git")
         .current_dir(dir)
@@ -137,6 +168,19 @@ pub fn current_branch(dir: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identity_script_quotes_values() {
+        let s = identity_script(&[
+            ("user.name".into(), "Zoë O'Hara".into()),
+            ("user.email".into(), "z@example.com".into()),
+        ]);
+        assert_eq!(
+            s,
+            "git config --global user.name 'Zoë O'\\''Hara'\ngit config --global user.email z@example.com\n"
+        );
+        assert_eq!(identity_script(&[]), "");
+    }
 
     fn settings() -> Settings {
         Settings {

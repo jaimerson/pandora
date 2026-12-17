@@ -68,12 +68,13 @@ To build from source instead: `cargo install --path .`
 pandora setup
 ```
 
-The setup walks through four steps:
+The setup walks through five steps:
 
 1. **Tools**: checks each dependency and offers to install what is missing. It uses your package manager (apt, dnf, pacman or Homebrew), the official Docker and Claude Code install scripts, and `npm` for the devcontainer CLI, choosing a CLI version your Node.js supports. Each command is shown before it runs and needs your confirmation.
 2. **SSH agent**: checks that an agent is running with keys loaded.
 3. **Configuration**: asks for your GitHub owner and image registry, and writes `~/.config/pandora/config.toml`.
 4. **Claude token**: runs `claude setup-token` if you need one, then asks you to paste the token. The input is hidden; only the last four characters are shown. The token is saved to `~/.config/pandora/claude-token` with mode `600`.
+5. **GitHub token** (optional): asks for a token for `gh` inside sessions, hidden the same way, and saves it to `~/.config/pandora/gh-token`.
 
 If you set a GHCR registry, setup also offers to log Docker in to it using your `gh` login. It finishes with `pandora doctor`.
 
@@ -112,6 +113,13 @@ pandora uses the first of these it finds:
 3. your host's `~/.claude/.credentials.json`.
 
 The host login is a last resort and tends to expire inside containers.
+
+**`~/.config/pandora/gh-token`**: the token `gh` uses inside sessions, exported as `GH_TOKEN`. If the file is missing, pandora reuses your host's `gh auth token`. That works with no setup, but it hands every session all of your login's scopes, and Claude runs there without permission prompts. A [fine-grained token](https://github.com/settings/personal-access-tokens/new) limited to the repos you work on is safer:
+
+```sh
+umask 077; mkdir -p ~/.config/pandora
+cat > ~/.config/pandora/gh-token   # paste, press Enter, then Ctrl-D
+```
 
 **Registry login** (only if `registry` is set):
 
@@ -188,7 +196,7 @@ Each session costs:
    - puts the workspace on a named volume instead of a host bind mount;
    - forwards the ssh-agent socket;
    - attaches the session network.
-3. **Code.** The repo's `origin` is cloned inside the container, and your current branch is checked out (or created).
+3. **Code.** The repo's `origin` is cloned inside the container, and your current branch is checked out (or created). Your git `user.name` and `user.email`, as resolved in the project directory, are set in the container so commits carry your identity. Nothing else from your git config is copied, since hooks and credential helpers usually point at host-only paths.
 4. **Hooks.** `onCreateCommand`, `postCreateCommand` and the other hooks run after the clone, so they can see the code.
 5. **Ports.** Each `forwardPorts` entry is forwarded automatically, through a small socat container on the session network.
 
@@ -203,6 +211,7 @@ Each session costs:
 
 The only host resources a session sees are:
 - the ssh-agent socket;
+- your Claude and GitHub tokens, and your git name and email;
 - whatever your project's own `devcontainer.json` mounts;
 - ports you forward explicitly.
 

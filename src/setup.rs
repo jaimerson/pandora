@@ -122,16 +122,19 @@ const TOOLS: &[(&str, &str)] = &[
 ];
 
 fn heading(n: usize, title: &str) {
-    println!("\n\x1b[1m[{n}/4] {title}\x1b[0m");
+    println!("\n\x1b[1m[{n}/5] {title}\x1b[0m");
 }
 
 pub fn run() -> Result<()> {
     require_tty()?;
-    println!("pandora setup: checks tools, writes config, and stores your Claude token.");
+    println!(
+        "pandora setup: checks tools, writes config, and stores your Claude and GitHub tokens."
+    );
     tools()?;
     ssh_agent()?;
     let settings = configuration()?;
     claude_token()?;
+    github_token()?;
     if settings.registry().is_some() {
         registry_login(&settings)?;
     }
@@ -313,6 +316,44 @@ fn claude_token() -> Result<()> {
     if !token.starts_with("sk-ant-")
         && !confirm(
             "  that does not look like a Claude token; save anyway?",
+            false,
+        )?
+    {
+        return Ok(());
+    }
+    save_secret(&path, &token)?;
+    println!("  saved {} to {}", mask(&token), path.display());
+    Ok(())
+}
+
+fn github_token() -> Result<()> {
+    heading(5, "GitHub token for sessions");
+    let path = config::config_dir().join("gh-token");
+    if let Some(existing) = std::fs::read_to_string(&path)
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+    {
+        println!("  a token is already saved: {}", mask(&existing));
+        if !confirm("  replace it?", false)? {
+            return Ok(());
+        }
+    }
+    println!("  `gh` inside sessions uses this token. Without one, pandora reuses your");
+    println!("  host `gh` login, which gives every session all of its scopes. A");
+    println!("  fine-grained token limited to the repos you work on is safer.");
+    if !confirm("  save a dedicated token?", false)? {
+        return Ok(());
+    }
+    let token = secret("  paste token (hidden): ")?;
+    if token.is_empty() {
+        println!("  nothing entered; skipped");
+        return Ok(());
+    }
+    if !token.starts_with("github_pat_")
+        && !token.starts_with("ghp_")
+        && !confirm(
+            "  that does not look like a GitHub token; save anyway?",
             false,
         )?
     {

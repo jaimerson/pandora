@@ -172,6 +172,11 @@ pub fn start(o: StartOpts) -> Result<()> {
 
     println!("» cloning {url} inside the container");
     let mut script = String::from("set -e\nmkdir -p ~/.ssh && chmod 700 ~/.ssh\n");
+    let identity = git::identity(&cwd);
+    if identity.is_empty() {
+        eprintln!("warning: no git user.name/user.email on the host; commits inside will fail until you set them");
+    }
+    script.push_str(&git::identity_script(&identity));
     if let Some(h) = git::host_of(&url) {
         script.push_str(&format!(
             "ssh-keyscan -t ed25519,ecdsa,rsa {} >> ~/.ssh/known_hosts 2>/dev/null || true\n",
@@ -193,7 +198,7 @@ pub fn start(o: StartOpts) -> Result<()> {
         .live()
         .context("cloning inside the container failed")?;
 
-    install_claude_auth(&ctr, &who, &workdir)?;
+    install_credentials(&ctr, &who, &workdir)?;
 
     println!("» running lifecycle hooks");
     let hooks = Cmd::new("devcontainer")
@@ -301,7 +306,7 @@ fn put_file(ctr: &str, who: &Who, path: &str, data: &[u8], only_if_missing: bool
         .map(|_| ())
 }
 
-fn install_claude_auth(ctr: &str, who: &Who, workdir: &str) -> Result<()> {
+fn install_credentials(ctr: &str, who: &Who, workdir: &str) -> Result<()> {
     let mut have_auth = false;
     let mut env = String::new();
     // Preferred: a long-lived token from `claude setup-token`.
@@ -340,6 +345,10 @@ fn install_claude_auth(ctr: &str, who: &Who, workdir: &str) -> Result<()> {
             have_auth = true;
         }
     }
+    match github_token() {
+        Some(t) => env.push_str(&format!("export GH_TOKEN={}\n", sh_quote(&t))),
+        None => eprintln!("warning: no GitHub token (no ~/.config/pandora/gh-token and no host `gh` login); `gh` inside will be logged out"),
+    }
     if !env.is_empty() {
         put_file(
             ctr,
@@ -365,6 +374,24 @@ fn install_claude_auth(ctr: &str, who: &Who, workdir: &str) -> Result<()> {
         true,
     )?;
     Ok(())
+}
+
+/// Token for `gh` inside sessions: the dedicated file wins, otherwise the
+/// host's own `gh` login is reused.
+fn github_token() -> Option<String> {
+    let path = config::config_dir().join("gh-token");
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .or_else(|| {
+            Cmd::new("gh")
+                .args(["auth", "token"])
+                .read()
+                .ok()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+        })
 }
 
 fn host_claude_login() -> Result<Option<Vec<u8>>> {
@@ -451,7 +478,7 @@ pub fn shell(session: &str) -> Result<()> {
         bail!("`{session}` is stopped; run `pandora resume {session}` first");
     }
     let inner = format!(
-        "cd {} || exit 1; command -v bash >/dev/null && exec bash -l; exec sh -l",
+        "cd {} || exit 1; if [ -f \"$HOME/.config/pandora/env\" ]; then . \"$HOME/.config/pandora/env\"; fi; command -v bash >/dev/null && exec bash -l; exec sh -l",
         sh_quote(&info.workdir)
     );
     let line = window_line(session, &inner);
