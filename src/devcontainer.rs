@@ -10,7 +10,11 @@ use std::path::{Path, PathBuf};
 pub const IMAGE_GENERATION: &str = "pandora-image-v1";
 
 /// Features pandora adds on top of whatever the project asks for.
-pub const EXTRA_FEATURES: &str = r#"{"ghcr.io/anthropics/devcontainer-features/claude-code:1":{}}"#;
+///
+/// Node comes from the official feature because the Claude Code feature's own
+/// fallback breaks on some bases: on Debian trixie, apt prefers the distro's
+/// nodejs over NodeSource's and installs it without npm.
+pub const EXTRA_FEATURES: &str = r#"{"ghcr.io/devcontainers/features/node:1":{},"ghcr.io/anthropics/devcontainer-features/claude-code:1":{}}"#;
 
 #[derive(Debug, Clone)]
 pub struct Located {
@@ -357,6 +361,16 @@ mod tests {
         std::fs::write(dir.join("sub/script.sh"), "echo 2").unwrap();
         assert_ne!(a, fingerprint(&dir).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn extra_features_bring_node_for_claude() {
+        let v: Value = serde_json::from_str(EXTRA_FEATURES).unwrap();
+        let ids: Vec<&String> = v.as_object().unwrap().keys().collect();
+        assert!(ids
+            .iter()
+            .any(|k| k.starts_with("ghcr.io/devcontainers/features/node")));
+        assert!(ids.iter().any(|k| k.contains("claude-code")));
     }
 
     #[test]
