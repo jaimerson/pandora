@@ -84,6 +84,7 @@ fn end_interactive(session: &str) {
 /// Best effort: problems become warnings so stopping always proceeds.
 pub fn save(session: &str, workdir: &str) {
     end_interactive(session);
+    crate::session::pin_claude(&container_name(session));
 
     let prep = format!(
         "cd {w} || exit 1; mkdir -p .pandora; ex=.git/info/exclude; \

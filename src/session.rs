@@ -199,6 +199,7 @@ pub fn start(o: StartOpts) -> Result<()> {
         .context("cloning inside the container failed")?;
 
     install_credentials(&ctr, &who, &workdir)?;
+    pin_claude(&ctr);
 
     println!("» running lifecycle hooks");
     let hooks = Cmd::new("devcontainer")
@@ -406,6 +407,28 @@ fn host_claude_login() -> Result<Option<Vec<u8>>> {
         .transpose()?)
 }
 
+/// Shell run as root that points `/usr/local/bin/claude` at the real binary.
+/// Node version managers resolve `claude` through a switchable symlink (nvm's
+/// `current`); when work inside the session switches Node, `claude` vanishes
+/// from PATH. The link sits later on PATH, so it only acts as a fallback.
+const PIN_CLAUDE: &str = r#"link=/usr/local/bin/claude
+[ -e "$link" ] && [ ! -L "$link" ] && exit 0
+c=$(command -v claude 2>/dev/null)
+[ "$c" = "$link" ] && [ -e "$link" ] && exit 0
+[ -n "$c" ] || c=$(ls -1 /usr/local/share/nvm/versions/node/*/bin/claude 2>/dev/null | tail -n 1)
+[ -n "$c" ] || exit 0
+ln -sfn "$(readlink -f "$c")" "$link""#;
+
+/// Best effort: a failure only means the PATH lookup stays as it was.
+pub fn pin_claude(ctr: &str) {
+    if let Err(e) = Cmd::new("docker")
+        .args(["exec", "-u", "0", ctr, "sh", "-c", PIN_CLAUDE])
+        .read()
+    {
+        eprintln!("warning: could not pin the claude binary: {e:#}");
+    }
+}
+
 /// The shell line a tmux window runs to talk to Claude in the session.
 pub fn claude_line(session: &str, workdir: &str, extra: &[&str]) -> String {
     let mut first = vec!["claude", "--dangerously-skip-permissions"];
@@ -459,6 +482,7 @@ pub fn resume(session: &str) -> Result<()> {
         }
         ports::start_all(session);
     }
+    pin_claude(&container_name(session));
     let open = tmux::windows_for(session);
     if let Some(w) = open.first() {
         println!("» `{session}` already has a tmux window ({w})");
