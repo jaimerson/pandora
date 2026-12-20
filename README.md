@@ -205,7 +205,7 @@ To containerize a project you already have, run `pandora init .` in its director
 | `stop [session] [--force] [--prune]` | Safe stop with a context save. `--force` skips the save; `--prune` also purges. Without a name, it asks before stopping the most recent running session. |
 | `purge <session>` | Removes the container, workspace volume, network, port forwards and windows. |
 | `list` | Lists sessions with their state, repo and forwarded ports. |
-| `port add <session> HOST[:CONTAINER]` | Forwards `127.0.0.1:HOST` on the host into the session. |
+| `port add <session> HOST[:CONTAINER]` | Forwards `127.0.0.1:HOST` on the host into the session. Unlike automatic forwards, it fails instead of moving if `HOST` is taken or held by another session. |
 | `port ls [session]` / `port rm <session> HOST` | Lists or removes forwards. |
 | `stats` | Shows disk usage per session (container and workspace), the image cache, pandora state, and Docker's build cache. |
 | `cache prune [-y]` | Removes cached images that no session uses, after asking for confirmation. Registry copies stay. |
@@ -238,14 +238,15 @@ Each session costs:
    - attaches the session network.
 3. **Code.** The repo's `origin` is cloned inside the container, and your current branch is checked out (or created). Your git `user.name` and `user.email`, as resolved in the project directory, are set in the container so commits carry your identity. Nothing else from your git config is copied, since hooks and credential helpers usually point at host-only paths.
 4. **Hooks.** `onCreateCommand`, `postCreateCommand` and the other hooks run after the clone, so they can see the code.
-5. **Ports.** Each `forwardPorts` entry is forwarded automatically, through a small socat container on the session network.
+5. **Ports.** Each `forwardPorts` entry is forwarded automatically, through a small socat container on the session network. The host port matches the container port when it's free. If another session or program already holds it, pandora uses the next free port and tells you, so two sessions of the same app get `localhost:3000` and `localhost:3001`. Services must listen on `0.0.0.0` inside the container; a listener on `127.0.0.1` can't be reached through the forward.
 
 **Stop and resume.**
 - `pandora stop`:
   1. Asks the interactive Claude to `/exit`.
   2. Runs a headless `claude --continue -p`, which saves the goal, status, decisions and next steps to Claude's memory and to `.pandora/HANDOFF.md`. The file is git-ignored locally.
   3. Stops the container. Transcripts, memory and uncommitted work all survive.
-- `pandora resume` restarts the container and opens `claude --continue`, which reads the handoff first.
+  4. Removes the session's port forwards, so their host ports are free while the session is down. pandora records them first.
+- `pandora resume` restarts the container, recreates its port forwards (on the same host ports if they're still free, otherwise the next free ones), and opens `claude --continue`, which reads the handoff first.
 
 ## Isolation
 

@@ -3,6 +3,7 @@
 use anyhow::{bail, Context, Result};
 use std::net::TcpListener;
 
+use crate::config;
 use crate::devcontainer::{container_name, network_name};
 use crate::run::Cmd;
 
@@ -32,7 +33,46 @@ pub fn host_port_free(port: u16) -> bool {
     TcpListener::bind(("127.0.0.1", port)).is_ok()
 }
 
+/// How many ports past the requested one an automatic forward may move to.
+const SEARCH_SPAN: u16 = 100;
+
+/// Host ports held by pandora forwards, with the session owning each. Stopped
+/// forwards count too: they take their port back when the session resumes.
+fn reserved() -> Vec<(u16, String)> {
+    list(None)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|f| f.host.parse().ok().map(|p| (p, f.session)))
+        .collect()
+}
+
+/// The first port from `want` on that no forward reserves and `is_free` accepts.
+pub fn pick_host_port(want: u16, reserved: &[u16], is_free: impl Fn(u16) -> bool) -> Option<u16> {
+    (want..=want.saturating_add(SEARCH_SPAN))
+        .find(|p| *p != 0 && !reserved.contains(p) && is_free(*p))
+}
+
+/// Forward `target`, on the same host port if possible, else the next free one.
+/// Returns the host port used.
+pub fn add_auto(session: &str, target: u16) -> Result<u16> {
+    let taken: Vec<u16> = reserved().into_iter().map(|(p, _)| p).collect();
+    let host = pick_host_port(target, &taken, host_port_free).with_context(|| {
+        format!(
+            "no free host port between {target} and {}",
+            target.saturating_add(SEARCH_SPAN)
+        )
+    })?;
+    add(session, host, target)?;
+    Ok(host)
+}
+
 pub fn add(session: &str, host: u16, target: u16) -> Result<()> {
+    if let Some((_, owner)) = reserved()
+        .into_iter()
+        .find(|(p, s)| *p == host && s != session)
+    {
+        bail!("host port {host} is reserved by a forward of session `{owner}` (see `pandora port ls`)");
+    }
     if !host_port_free(host) {
         bail!("host port {host} is already in use");
     }
@@ -104,27 +144,116 @@ pub fn ids(session: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-pub fn start_all(session: &str) {
-    let ids = ids(session);
-    if !ids.is_empty() {
-        if let Err(e) = Cmd::new("docker").arg("start").args(&ids).read() {
-            eprintln!("warning: some port forwards did not restart: {e:#}");
-        }
-    }
+/// Where a stopped session remembers its forwards, one `host:target` per line.
+fn saved_path(session: &str) -> std::path::PathBuf {
+    config::state_dir()
+        .join("sessions")
+        .join(session)
+        .join("ports")
 }
 
-pub fn stop_all(session: &str) {
-    let ids = ids(session);
-    if !ids.is_empty() {
+pub fn parse_saved(text: &str) -> Vec<(u16, u16)> {
+    text.lines().filter_map(|l| parse_spec(l).ok()).collect()
+}
+
+fn specs_of(session: &str) -> Vec<(u16, u16)> {
+    list(Some(session))
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|f| Some((f.host.parse().ok()?, f.target.parse().ok()?)))
+        .collect()
+}
+
+/// On stop: remember the session's forwards, then remove them so their host
+/// ports are free for other sessions while this one is down.
+pub fn release(session: &str) {
+    let specs = specs_of(session);
+    if specs.is_empty() {
+        return;
+    }
+    let path = saved_path(session);
+    let text = specs.iter().fold(String::new(), |mut acc, (h, t)| {
+        acc.push_str(&format!("{h}:{t}\n"));
+        acc
+    });
+    let saved = path
+        .parent()
+        .map(std::fs::create_dir_all)
+        .transpose()
+        .and_then(|_| std::fs::write(&path, text));
+    if let Err(e) = saved {
+        // Without the record the forwards could not be restored; keep them.
+        eprintln!("warning: could not record port forwards ({e}); leaving them stopped instead");
         let _ = Cmd::new("docker")
             .args(["stop", "-t", "1"])
-            .args(&ids)
+            .args(ids(session))
+            .read();
+        return;
+    }
+    let _ = Cmd::new("docker")
+        .args(["rm", "-f"])
+        .args(ids(session))
+        .read();
+}
+
+/// On resume: recreate the recorded forwards (plus any left behind by an
+/// unclean shutdown), on the same host ports when they are still free.
+pub fn restore(session: &str) {
+    let path = saved_path(session);
+    let mut specs = std::fs::read_to_string(&path)
+        .map(|t| parse_saved(&t))
+        .unwrap_or_default();
+    for s in specs_of(session) {
+        if !specs.contains(&s) {
+            specs.push(s);
+        }
+    }
+    let leftovers = ids(session);
+    if !leftovers.is_empty() {
+        let _ = Cmd::new("docker")
+            .args(["rm", "-f"])
+            .args(&leftovers)
             .read();
     }
+    for (host, target) in specs {
+        let done = match add(session, host, target) {
+            Ok(()) => Ok(host),
+            Err(_) => add_auto(session, target),
+        };
+        match done {
+            Ok(h) if h != host => {
+                println!("  (host port {host} was taken, so {target} is on localhost:{h})")
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("warning: could not restore the forward to {target}: {e:#}"),
+        }
+    }
+    let _ = std::fs::remove_file(&path);
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saved_forwards_round_trip() {
+        assert_eq!(
+            super::parse_saved("3000:3000\n18085:3000\n\nbad\n"),
+            vec![(3000, 3000), (18085, 3000)]
+        );
+    }
+
+    #[test]
+    fn picks_the_next_port_that_is_free_and_unreserved() {
+        use super::pick_host_port;
+        let busy = [3000u16, 3002];
+        let free = |p: u16| !busy.contains(&p);
+        assert_eq!(pick_host_port(4000, &[], free), Some(4000));
+        assert_eq!(pick_host_port(3000, &[], free), Some(3001));
+        // 3001 is held by a stopped session's forward, so it is skipped too.
+        assert_eq!(pick_host_port(3000, &[3001], free), Some(3003));
+        assert_eq!(pick_host_port(5000, &[], |_| false), None);
+        assert_eq!(pick_host_port(65535, &[], |_| false), None);
+    }
+
     use super::*;
 
     #[test]

@@ -271,8 +271,10 @@ pub fn start(o: StartOpts) -> Result<()> {
     }
 
     for p in devcontainer::forward_ports(&original) {
-        if let Err(e) = ports::add(&o.session, p, p) {
-            eprintln!("warning: skipping forwardPorts {p}: {e:#}");
+        match ports::add_auto(&o.session, p) {
+            Ok(h) if h != p => println!("  (host port {p} was taken, so {p} is on localhost:{h})"),
+            Ok(_) => {}
+            Err(e) => eprintln!("warning: skipping forwardPorts {p}: {e:#}"),
         }
     }
 
@@ -539,7 +541,7 @@ pub fn resume(session: &str) -> Result<()> {
         } else {
             Cmd::new("docker").args(["start", &info.id]).read()?;
         }
-        ports::start_all(session);
+        ports::restore(session);
     }
     pin_claude(&container_name(session));
     let open = tmux::windows_for(session);
@@ -583,7 +585,7 @@ pub fn stop(session: &str, force: bool, prune: bool) -> Result<()> {
         return purge(session);
     }
     println!("» stopping `{session}`");
-    ports::stop_all(session);
+    ports::release(session);
     Cmd::new("docker").args(["stop", &info.id]).read()?;
     println!("» stopped; bring it back with `pandora resume {session}`");
     Ok(())
