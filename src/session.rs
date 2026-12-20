@@ -66,6 +66,63 @@ pub fn find(session: &str) -> Result<Option<Info>> {
     }))
 }
 
+/// One row of session activity, as read from `docker inspect`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Activity {
+    pub session: String,
+    pub running: bool,
+    /// Latest of the container's start and stop times (RFC 3339, UTC).
+    pub last: String,
+}
+
+/// The session with the newest activity, optionally only among running ones.
+pub fn pick_recent(rows: &[Activity], running_only: bool) -> Option<String> {
+    rows.iter()
+        .filter(|a| a.running || !running_only)
+        .max_by(|a, b| a.last.cmp(&b.last))
+        .map(|a| a.session.clone())
+}
+
+fn activity() -> Result<Vec<Activity>> {
+    let ids = Cmd::new("docker")
+        .args(["ps", "-aq", "--filter", "label=pandora.workdir"])
+        .read()?;
+    let ids: Vec<&str> = ids.split_whitespace().collect();
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let out = Cmd::new("docker")
+        .args([
+            "inspect",
+            "--format",
+            r#"{{index .Config.Labels "pandora.session"}}	{{.State.Running}}	{{.State.StartedAt}}	{{.State.FinishedAt}}"#,
+        ])
+        .args(&ids)
+        .read()?;
+    Ok(out
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f.len() == 4 && !f[0].is_empty()).then(|| Activity {
+                session: f[0].into(),
+                running: f[1] == "true",
+                last: std::cmp::max(f[2], f[3]).into(),
+            })
+        })
+        .collect())
+}
+
+/// Resolve an omitted session name to the most recently active session.
+pub fn most_recent(running_only: bool) -> Result<String> {
+    pick_recent(&activity()?, running_only).with_context(|| {
+        if running_only {
+            "no running sessions (see `pandora list`)"
+        } else {
+            "no sessions (see `pandora list`)"
+        }
+    })
+}
+
 fn require(session: &str) -> Result<Info> {
     find(session)?.with_context(|| format!("no session named `{session}` (see `pandora list`)"))
 }
@@ -608,6 +665,33 @@ pub fn list() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::{pick_recent, Activity};
+
+    fn row(session: &str, running: bool, last: &str) -> Activity {
+        Activity {
+            session: session.into(),
+            running,
+            last: last.into(),
+        }
+    }
+
+    #[test]
+    fn picks_the_newest_session() {
+        let rows = [
+            row("old", true, "2026-12-01T10:00:00Z"),
+            row("new", false, "2026-12-19T09:30:00Z"),
+            row("mid", true, "2026-12-10T08:00:00Z"),
+        ];
+        assert_eq!(pick_recent(&rows, false).as_deref(), Some("new"));
+        assert_eq!(pick_recent(&rows, true).as_deref(), Some("mid"));
+        assert_eq!(pick_recent(&rows[..1], true).as_deref(), Some("old"));
+        assert_eq!(
+            pick_recent(&[row("x", false, "2026-01-01T00:00:00Z")], true),
+            None
+        );
+        assert_eq!(pick_recent(&[], false), None);
+    }
+
     use super::*;
 
     #[test]

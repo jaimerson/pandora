@@ -18,8 +18,9 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Interview with Claude to scaffold a new repo, then sparse-clone it here.
+    /// Scaffold a new repo with Claude, or `init .` to add a devcontainer to this project.
     Init {
+        /// New repository name, or `.` for the project in the current directory.
         name: String,
         /// Create a public GitHub repository (private by default).
         #[arg(long)]
@@ -47,12 +48,16 @@ pub enum Command {
         rebuild: bool,
     },
     /// Get back into a stopped session (or reopen its Claude window).
-    Resume { session: String },
+    Resume {
+        /// Defaults to the most recently active session.
+        session: Option<String>,
+    },
     /// Open a shell in a running session.
     Shell { session: String },
     /// Stop a session after letting Claude save its context.
     Stop {
-        session: String,
+        /// Defaults to the most recently active running session (asks first).
+        session: Option<String>,
         /// Skip the context save and stop right away.
         #[arg(long)]
         force: bool,
@@ -159,6 +164,16 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn session_is_optional_for_resume_and_stop() {
+        let c = Cli::try_parse_from(["pandora", "resume"]).unwrap();
+        assert!(matches!(c.command, Command::Resume { session: None }));
+        let c = Cli::try_parse_from(["pandora", "stop"]).unwrap();
+        assert!(matches!(c.command, Command::Stop { session: None, .. }));
+        let c = Cli::try_parse_from(["pandora", "init", "."]).unwrap();
+        assert!(matches!(c.command, Command::Init { name, .. } if name == "."));
     }
 
     #[test]

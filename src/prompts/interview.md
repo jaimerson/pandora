@@ -17,7 +17,7 @@ If the user is unsure, propose a sensible default and ask them to confirm. When 
 ## Phase 2: write files (only after the go-ahead)
 
 Create these files in the current directory, and nothing outside it:
-- `.devcontainer/devcontainer.json`: prefer an official `mcr.microsoft.com/devcontainers/*` base image plus devcontainer features. Use a `Dockerfile` in `.devcontainer/` only when features are not enough, with `build.context` set to `.` (the `.devcontainer` folder), never to the repository root. Put dependency installs in `postCreateCommand` and service start-ups in `postStartCommand`. List the ports in `forwardPorts`. Make sure `git` and an SSH client are available.
+- `.devcontainer/devcontainer.json`: prefer an official `mcr.microsoft.com/devcontainers/*` base image plus devcontainer features. Use a `Dockerfile` in `.devcontainer/` only when features are not enough, with `build.context` set to `.` (the `.devcontainer` folder), never to the repository root. Put dependency installs in `postCreateCommand` and service start-ups in `postStartCommand`. List the ports in `forwardPorts`. Make the app and every service listen on `0.0.0.0`, not `127.0.0.1` or `localhost`: forwarded ports reach the container through its network address, so a loopback-only listener can't be reached from the host. Make sure `git` and an SSH client are available.
 - Any helper scripts referenced by the config, inside `.devcontainer/`.
 - A short `README.md` describing the project and how to work on it.
 - A `.gitignore` suited to the stack.

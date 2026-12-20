@@ -185,6 +185,10 @@ pandora stop fix-login --prune     # done: remove everything
 
 To start a brand-new project, `pandora init my-app` has Claude interview you about the stack and write the devcontainer config. It then creates the GitHub repo and leaves a sparse clone in `./my-app`.
 
+To containerize a project you already have, run `pandora init .` in its directory. Claude first studies the project: runtime version files, manifests and lockfiles, config, `.env.example`, CI workflows and setup scripts. It proposes a container and asks only about gaps; once you agree, it writes `.devcontainer/` and nothing else. In this mode Claude can read, search and write files but has no shell. pandora then checks the config, warns if anything outside `.devcontainer/` changed, and offers to commit it to your current branch and push. The push matters, because sessions clone the project from `origin` and run the setup scripts from that clone.
+
+`resume` and `stop` without a session name act on the most recent session: the one most recently started or stopped. `stop` only considers running sessions and asks before it stops anything.
+
 ## Commands
 
 | Command | What it does |
@@ -192,12 +196,13 @@ To start a brand-new project, `pandora init my-app` has Claude interview you abo
 | `setup` | Interactive first-time setup. |
 | `doctor` | Reports tools, agent, credentials and registry login. |
 | `init <name> [--public]` | Claude-guided scaffolding of a new repo (private by default), followed by a sparse clone into `./<name>`. |
+| `init .` | Claude studies the project in the current directory and adds a devcontainer to it, then offers to commit and push it. |
 | `clone <repo> [dir]` | Sparse clone of `.devcontainer/` / `.devcontainer.json`. `<repo>` can be `name`, `owner/name` or a URL. |
 | `update` | `git pull --ff-only` inside a sparse clone. |
 | `start <session> [--branch B] [--no-push] [--rebuild]` | Creates a new session from the current directory's config. Fails if there is no devcontainer config or the session already exists. |
-| `resume <session>` | Restarts a stopped session and reopens Claude with `--continue`. If the session is running, it just reopens the window. |
+| `resume [session]` | Restarts a stopped session and reopens Claude with `--continue`. If the session is running, it just reopens the window. Without a name, it picks the most recent session. |
 | `shell <session>` | Opens a login shell in the session, in a new tmux window. |
-| `stop <session> [--force] [--prune]` | Safe stop with a context save. `--force` skips the save; `--prune` also purges. |
+| `stop [session] [--force] [--prune]` | Safe stop with a context save. `--force` skips the save; `--prune` also purges. Without a name, it asks before stopping the most recent running session. |
 | `purge <session>` | Removes the container, workspace volume, network, port forwards and windows. |
 | `list` | Lists sessions with their state, repo and forwarded ports. |
 | `port add <session> HOST[:CONTAINER]` | Forwards `127.0.0.1:HOST` on the host into the session. |

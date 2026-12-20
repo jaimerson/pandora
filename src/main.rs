@@ -14,7 +14,7 @@ mod setup;
 mod storage;
 mod tmux;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 
 use cli::{CacheAction, Cli, Command, PortAction, SystemAction};
@@ -61,13 +61,42 @@ fn dispatch(cli: Cli) -> Result<()> {
             push: !no_push,
             rebuild,
         }),
-        Command::Resume { session } => session::resume(&session),
+        Command::Resume { session } => {
+            let name = match session {
+                Some(s) => s,
+                None => {
+                    let s = session::most_recent(false)?;
+                    println!("» most recent session: `{s}`");
+                    s
+                }
+            };
+            session::resume(&name)
+        }
         Command::Shell { session } => session::shell(&session),
         Command::Stop {
             session,
             force,
             prune,
-        } => session::stop(&session, force, prune),
+        } => {
+            let name = match session {
+                Some(s) => s,
+                None => {
+                    let s = session::most_recent(true)?;
+                    prompt::require_tty()
+                        .context("name the session to stop when not at a terminal")?;
+                    let what = if prune { "stop and remove" } else { "stop" };
+                    if !prompt::confirm(
+                        &format!("{what} `{s}`, the most recent running session?"),
+                        false,
+                    )? {
+                        println!("nothing done");
+                        return Ok(());
+                    }
+                    s
+                }
+            };
+            session::stop(&name, force, prune)
+        }
         Command::Purge { session } => session::purge(&session),
         Command::List => session::list(),
         Command::Port { action } => match action {
