@@ -20,7 +20,7 @@ for p in /proc/[0-9]*; do
   case "$c" in *"$needle"*) case "$c" in *" -p "*|*" --print "*) ;; *) echo "${p#/proc/}" ;; esac ;; esac
 done"#;
 
-fn claude_pids(session: &str) -> Vec<String> {
+pub fn claude_pids(session: &str) -> Vec<String> {
     Cmd::new("docker")
         .args([
             "exec",

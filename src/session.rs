@@ -523,12 +523,14 @@ pub fn window_line(session: &str, inner: &str) -> String {
         "-c",
         inner,
     ]);
-    format!("{cmd} || {{ echo; echo \"[pandora] exited with status $? - press Enter to close\"; read _; }}")
+    format!("{cmd} || {{ st=$?; echo; echo \"[pandora] exited with status $st - press Enter to close\"; read _; }}")
 }
 
 pub fn resume(session: &str) -> Result<()> {
     let info = require(session)?;
     if !info.running {
+        // Every window of a stopped session is a leftover whose exec has ended.
+        tmux::kill_windows(&tmux::all_windows_for(session));
         println!("» starting `{session}`");
         let ov = override_path(session);
         let host = PathBuf::from(&info.host_dir);
@@ -541,10 +543,16 @@ pub fn resume(session: &str) -> Result<()> {
     }
     pin_claude(&container_name(session));
     let open = tmux::windows_for(session);
-    if let Some(w) = open.first() {
-        println!("» `{session}` already has a tmux window ({w})");
-        Cmd::new("tmux").args(["select-window", "-t", w]).succeeds();
-        return Ok(());
+    if !open.is_empty() {
+        if !handoff::claude_pids(session).is_empty() {
+            let w = &open[0];
+            println!("» `{session}` already has a tmux window ({w})");
+            Cmd::new("tmux").args(["select-window", "-t", w]).succeeds();
+            return Ok(());
+        }
+        // Claude is gone, so these windows are only showing its exit status.
+        println!("» closing {} dead window(s) of `{session}`", open.len());
+        tmux::kill_windows(&open);
     }
     tmux::open(
         session,

@@ -89,6 +89,12 @@ fn tagged(keep: impl Fn(&str) -> bool) -> Vec<String> {
         .collect()
 }
 
+pub fn kill_windows(ids: &[String]) {
+    for id in ids {
+        let _ = Cmd::new("tmux").args(["kill-window", "-t", id]).read();
+    }
+}
+
 pub fn send_keys(target: &str, keys: &[&str]) {
     let _ = Cmd::new("tmux")
         .args(["send-keys", "-t", target])

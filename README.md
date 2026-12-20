@@ -200,7 +200,7 @@ To containerize a project you already have, run `pandora init .` in its director
 | `clone <repo> [dir]` | Sparse clone of `.devcontainer/` / `.devcontainer.json`. `<repo>` can be `name`, `owner/name` or a URL. |
 | `update` | `git pull --ff-only` inside a sparse clone. |
 | `start <session> [--branch B] [--no-push] [--rebuild]` | Creates a new session from the current directory's config. Fails if there is no devcontainer config or the session already exists. |
-| `resume [session]` | Restarts a stopped session and reopens Claude with `--continue`. If the session is running, it just reopens the window. Without a name, it picks the most recent session. |
+| `resume [session]` | Restarts a stopped session and reopens Claude with `--continue`. If Claude is still running, it focuses its window; windows whose Claude has exited are closed and replaced. Without a name, it picks the most recent session. |
 | `shell <session>` | Opens a login shell in the session, in a new tmux window. |
 | `stop [session] [--force] [--prune]` | Safe stop with a context save. `--force` skips the save; `--prune` also purges. Without a name, it asks before stopping the most recent running session. |
 | `purge <session>` | Removes the container, workspace volume, network, port forwards and windows. |
