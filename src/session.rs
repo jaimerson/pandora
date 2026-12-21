@@ -528,6 +528,19 @@ pub fn window_line(session: &str, inner: &str) -> String {
     format!("{cmd} || {{ st=$?; echo; echo \"[pandora] exited with status $st - press Enter to close\"; read _; }}")
 }
 
+/// The last `n` lines of `text` worth reading, for quoting long tool output:
+/// blank lines and JavaScript stack frames are dropped.
+fn last_lines(text: &str, n: usize) -> String {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| {
+            let t = l.trim();
+            !t.is_empty() && !t.starts_with("at ")
+        })
+        .collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
 pub fn resume(session: &str) -> Result<()> {
     let info = require(session)?;
     if !info.running {
@@ -537,7 +550,18 @@ pub fn resume(session: &str) -> Result<()> {
         let ov = override_path(session);
         let host = PathBuf::from(&info.host_dir);
         if ov.is_file() && host.is_dir() {
-            up(session, &host, &ov, false)?;
+            if let Err(e) = up(session, &host, &ov, false) {
+                // A failing postStart hook fails `up` after the container is
+                // already running. The session is still usable, so finish the
+                // resume rather than leave it half done.
+                if !require(session)?.running {
+                    return Err(e);
+                }
+                eprintln!(
+                    "warning: a lifecycle hook (postStartCommand or similar) failed; continuing anyway.\n{}",
+                    last_lines(&format!("{e:#}"), 15)
+                );
+            }
         } else {
             Cmd::new("docker").args(["start", &info.id]).read()?;
         }
@@ -683,6 +707,16 @@ mod tests {
             running,
             last: last.into(),
         }
+    }
+
+    #[test]
+    fn last_lines_skips_blanks_and_keeps_the_end() {
+        assert_eq!(super::last_lines("a\n\nb\n c\n\n", 2), "b\n c");
+        assert_eq!(
+            super::last_lines("Error: boom\n    at Q (cli.js:1:2)\n    at async R\n", 3),
+            "Error: boom"
+        );
+        assert_eq!(super::last_lines("only", 5), "only");
     }
 
     #[test]
