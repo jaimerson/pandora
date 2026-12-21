@@ -25,7 +25,15 @@ done"#;
 
 fn end_handoff(session: &str) {
     let _ = Cmd::new("docker")
-        .args(["exec", "-u", "0", &container_name(session), "sh", "-c", END_HANDOFF])
+        .args([
+            "exec",
+            "-u",
+            "0",
+            &container_name(session),
+            "sh",
+            "-c",
+            END_HANDOFF,
+        ])
         .capture();
 }
 
