@@ -211,12 +211,76 @@ pub fn measure() -> Result<Usage> {
             in_use: str_field(&i, "Containers").parse::<u32>().unwrap_or(0) > 0,
         });
     }
+    mark_bases_in_use(&mut u.images);
     u.build_cache = list("BuildCache")
         .iter()
         .map(|b| parse_size(str_field(b, "Size")))
         .sum();
     u.state_dir = dir_size(&config::state_dir());
     Ok(u)
+}
+
+/// True when `img` is built on top of `base`: Docker stacks layers, so the
+/// base's layer list is a prefix of the derived image's.
+pub fn builds_on(base: &[String], img: &[String]) -> bool {
+    !base.is_empty() && img.starts_with(base)
+}
+
+/// Layer digests per image id, from one `docker image inspect` call.
+fn layers(ids: &[String]) -> Vec<(String, Vec<String>)> {
+    if ids.is_empty() {
+        return vec![];
+    }
+    Cmd::new("docker")
+        .args(["image", "inspect", "--format"])
+        // `join` refuses this field on some Docker versions; JSON always works.
+        .arg("{{.Id}} {{json .RootFS.Layers}}")
+        .args(ids)
+        .read()
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let (id, ls) = l.split_once(' ')?;
+            Some((id.to_string(), serde_json::from_str(ls).ok()?))
+        })
+        .collect()
+}
+
+/// Sessions run on a small derived image (the devcontainer CLI's `-uid`
+/// layer), not on the cached tag itself. Count a cached image as in use when
+/// any container's image is built on it.
+fn mark_bases_in_use(images: &mut [ImageUse]) {
+    let containers = Cmd::new("docker")
+        .args(["ps", "-aq"])
+        .read()
+        .unwrap_or_default();
+    let containers: Vec<&str> = containers.split_whitespace().collect();
+    if containers.is_empty() {
+        return;
+    }
+    let used: Vec<String> = Cmd::new("docker")
+        .args(["inspect", "--format", "{{.Image}}"])
+        .args(&containers)
+        .read()
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let used = layers(&used);
+    let ids: Vec<String> = images.iter().map(|i| i.id.clone()).collect();
+    let cached = layers(&ids);
+    for img in images.iter_mut().filter(|i| !i.in_use) {
+        let short = img.id.trim_start_matches("sha256:");
+        let Some((_, base)) = cached
+            .iter()
+            .find(|(id, _)| id.trim_start_matches("sha256:").starts_with(short))
+        else {
+            continue;
+        };
+        img.in_use = used.iter().any(|(_, l)| builds_on(base, l));
+    }
 }
 
 /// Disk taken by a set of images with shared layers counted once. Layers are
@@ -574,6 +638,17 @@ pub fn system_prune(force: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn derived_images_keep_their_base_in_use() {
+        let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let base = v(&["a", "b"]);
+        assert!(super::builds_on(&base, &v(&["a", "b", "uid"])));
+        assert!(super::builds_on(&base, &base));
+        assert!(!super::builds_on(&base, &v(&["a", "c", "uid"])));
+        assert!(!super::builds_on(&base, &v(&["a"])));
+        assert!(!super::builds_on(&[], &v(&["a"])));
+    }
+
     use super::*;
 
     #[test]
