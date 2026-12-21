@@ -4,13 +4,30 @@
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use anyhow::{bail, Result};
+
 use crate::devcontainer::container_name;
-use crate::run::{sh_quote, Cmd};
+use crate::run::{sh_quote, Cmd, Watched};
 use crate::session::dc_sh;
 use crate::tmux;
 
 const HANDOFF_PROMPT: &str = include_str!("prompts/handoff.md");
 const HANDOFF_TIMEOUT: Duration = Duration::from_secs(300);
+const HEARTBEAT: Duration = Duration::from_secs(15);
+
+/// Ends a context save still running in the container. Killing the local exec
+/// client does not reach it. The needle is split so this script never matches.
+const END_HANDOFF: &str = r#"needle="--continue -p --dangerously""-skip-permissions"
+for p in /proc/[0-9]*; do
+  c=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null) || continue
+  case "$c" in *"$needle"*) kill -INT "${p#/proc/}" 2>/dev/null ;; esac
+done"#;
+
+fn end_handoff(session: &str) {
+    let _ = Cmd::new("docker")
+        .args(["exec", "-u", "0", &container_name(session), "sh", "-c", END_HANDOFF])
+        .capture();
+}
 
 /// Lists PIDs of interactive Claude processes. The needle is split in two so this
 /// script's own command line never matches it.
@@ -81,8 +98,9 @@ fn end_interactive(session: &str) {
     }
 }
 
-/// Best effort: problems become warnings so stopping always proceeds.
-pub fn save(session: &str, workdir: &str) {
+/// Best effort: problems become warnings so stopping proceeds. The one error is
+/// a Ctrl-C, which cancels the stop and leaves the session running.
+pub fn save(session: &str, workdir: &str) -> Result<()> {
     end_interactive(session);
     crate::session::pin_claude(&container_name(session));
 
@@ -95,19 +113,30 @@ pub fn save(session: &str, workdir: &str) {
         p = sh_quote(HANDOFF_PROMPT),
     );
     println!(
-        "» saving session context (up to {}s)",
+        "» saving session context (up to {}s; Ctrl-C cancels the stop)",
         HANDOFF_TIMEOUT.as_secs()
     );
-    match dc_sh(session, &prep).live_with_timeout(HANDOFF_TIMEOUT) {
-        Ok(Some(st)) if st.success() => {}
-        Ok(Some(st)) => eprintln!("warning: context save exited with {st}"),
-        Ok(None) => eprintln!("warning: context save timed out"),
+    let run = dc_sh(session, &prep).watched(HANDOFF_TIMEOUT, HEARTBEAT, |gone| {
+        println!("  … still saving ({}s)", gone.as_secs());
+    });
+    match run {
+        Ok(Watched::Exited(st)) if st.success() => {}
+        Ok(Watched::Exited(st)) => eprintln!("warning: context save exited with {st}"),
+        Ok(Watched::TimedOut) => eprintln!("warning: context save timed out"),
+        Ok(Watched::Interrupted) => {
+            end_handoff(session);
+            bail!(
+                "stop cancelled; `{session}` is still running. \
+                 `pandora resume {session}` reopens Claude, `pandora stop {session} --force` stops without saving"
+            );
+        }
         Err(e) => eprintln!("warning: context save failed: {e:#}"),
     }
 
     if let Some(w) = unsaved_work(session, workdir) {
         eprintln!("note: the session has uncommitted or unpushed work (kept in the stopped container):\n{w}");
     }
+    Ok(())
 }
 
 /// Uncommitted changes or commits not on any remote, if any.

@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
@@ -117,30 +118,94 @@ impl Cmd {
             .with_context(|| format!("could not launch `{}`", self.program))
     }
 
-    /// Run with the terminal attached, killing the child after `limit`.
-    /// Returns `None` when it had to be killed.
-    pub fn live_with_timeout(&self, limit: Duration) -> Result<Option<ExitStatus>> {
-        let mut child = self
-            .build()
+    /// Run with output shown but no terminal input, so stray keys cannot reach
+    /// the child. Calls `tick` every `every` while it runs; Ctrl-C ends the
+    /// wait instead of killing this process.
+    pub fn watched(
+        &self,
+        limit: Duration,
+        every: Duration,
+        mut tick: impl FnMut(Duration),
+    ) -> Result<Watched> {
+        let mut c = self.build();
+        c.stdin(Stdio::null());
+        let _guard = InterruptGuard::install();
+        let mut child = c
             .spawn()
             .with_context(|| format!("could not launch `{}`", self.program))?;
         let started = Instant::now();
+        let mut next = every;
         loop {
+            // The child shares our process group, so a Ctrl-C usually ends it
+            // too: check the flag before trusting its exit.
             if let Some(st) = child.try_wait()? {
-                return Ok(Some(st));
+                return Ok(if INTERRUPTED.load(Ordering::SeqCst) {
+                    Watched::Interrupted
+                } else {
+                    Watched::Exited(st)
+                });
             }
-            if started.elapsed() >= limit {
+            let gone = started.elapsed();
+            let stop = if INTERRUPTED.load(Ordering::SeqCst) {
+                Some(Watched::Interrupted)
+            } else if gone >= limit {
+                Some(Watched::TimedOut)
+            } else {
+                None
+            };
+            if let Some(w) = stop {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Ok(None);
+                return Ok(w);
             }
-            std::thread::sleep(Duration::from_millis(250));
+            if gone >= next {
+                tick(gone);
+                next += every;
+            }
+            std::thread::sleep(Duration::from_millis(200));
         }
     }
 
     /// True when the command exits zero; output discarded.
     pub fn succeeds(&self) -> bool {
         self.capture().map(|c| c.ok).unwrap_or(false)
+    }
+}
+
+/// How a [`Cmd::watched`] run ended.
+#[derive(Debug)]
+pub enum Watched {
+    Exited(ExitStatus),
+    TimedOut,
+    Interrupted,
+}
+
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn note_interrupt(_: libc::c_int) {
+    INTERRUPTED.store(true, Ordering::SeqCst);
+}
+
+/// Routes SIGINT to a flag while alive, restoring the default on drop.
+struct InterruptGuard;
+
+impl InterruptGuard {
+    fn install() -> Self {
+        INTERRUPTED.store(false, Ordering::SeqCst);
+        // SAFETY: the handler only stores to an atomic, which is signal safe.
+        unsafe {
+            libc::signal(libc::SIGINT, note_interrupt as libc::sighandler_t);
+        }
+        InterruptGuard
+    }
+}
+
+impl Drop for InterruptGuard {
+    fn drop(&mut self) {
+        // SAFETY: restoring the default disposition.
+        unsafe {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+        }
     }
 }
 
@@ -184,6 +249,28 @@ pub fn sh_join<S: AsRef<str>>(parts: &[S]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watched_ticks_while_waiting_and_reports_the_exit() {
+        let mut ticks = 0;
+        let r = Cmd::new("sh")
+            .args(["-c", "sleep 0.7; exit 3"])
+            .watched(Duration::from_secs(10), Duration::from_millis(200), |_| {
+                ticks += 1
+            })
+            .unwrap();
+        assert!(matches!(r, Watched::Exited(st) if st.code() == Some(3)));
+        assert!(ticks >= 2, "only {ticks} ticks");
+    }
+
+    #[test]
+    fn watched_kills_what_overruns() {
+        let r = Cmd::new("sleep")
+            .arg("30")
+            .watched(Duration::from_millis(300), Duration::from_secs(60), |_| {})
+            .unwrap();
+        assert!(matches!(r, Watched::TimedOut));
+    }
 
     #[test]
     fn quoting_leaves_plain_words_alone() {

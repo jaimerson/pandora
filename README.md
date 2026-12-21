@@ -243,7 +243,7 @@ Each session costs:
 **Stop and resume.**
 - `pandora stop`:
   1. Asks the interactive Claude to `/exit`.
-  2. Runs a headless `claude --continue -p`, which saves the goal, status, decisions and next steps to Claude's memory and to `.pandora/HANDOFF.md`. The file is git-ignored locally.
+  2. Runs a headless `claude --continue -p`, which saves the goal, status, decisions and next steps to Claude's memory and to `.pandora/HANDOFF.md`. The file is git-ignored locally. This usually takes under a minute, and pandora prints a progress line every 15 seconds. The save doesn't read your keyboard. Ctrl-C cancels the whole stop and leaves the session running; run `pandora resume` to reopen Claude, or `stop --force` to stop without saving.
   3. Stops the container. Transcripts, memory and uncommitted work all survive.
   4. Removes the session's port forwards, so their host ports are free while the session is down. pandora records them first.
 - `pandora resume` restarts the container, recreates its port forwards (on the same host ports if they're still free, otherwise the next free ones), and opens `claude --continue`, which reads the handoff first.

@@ -579,7 +579,7 @@ pub fn shell(session: &str) -> Result<()> {
 pub fn stop(session: &str, force: bool, prune: bool) -> Result<()> {
     let info = require(session)?;
     if info.running && !force && !prune {
-        handoff::save(session, &info.workdir);
+        handoff::save(session, &info.workdir)?;
     }
     if prune {
         return purge(session);
