@@ -194,7 +194,10 @@ impl InterruptGuard {
         INTERRUPTED.store(false, Ordering::SeqCst);
         // SAFETY: the handler only stores to an atomic, which is signal safe.
         unsafe {
-            libc::signal(libc::SIGINT, note_interrupt as libc::sighandler_t);
+            libc::signal(
+                libc::SIGINT,
+                note_interrupt as *const () as libc::sighandler_t,
+            );
         }
         InterruptGuard
     }
