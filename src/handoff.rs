@@ -115,9 +115,9 @@ pub fn save(session: &str, workdir: &str) -> Result<()> {
     let prep = format!(
         "cd {w} || exit 1; mkdir -p .pandora; ex=.git/info/exclude; \
          [ -d .git ] && {{ grep -qxF '.pandora/' \"$ex\" 2>/dev/null || echo '.pandora/' >> \"$ex\"; }}; \
-         if [ -f \"$HOME/.config/pandora/env\" ]; then . \"$HOME/.config/pandora/env\"; fi; \
-         exec claude --continue -p --dangerously-skip-permissions {p}",
+         {load}exec claude --continue -p --dangerously-skip-permissions {p}",
         w = sh_quote(workdir),
+        load = crate::session::LOAD_ENV,
         p = sh_quote(HANDOFF_PROMPT),
     );
     println!(

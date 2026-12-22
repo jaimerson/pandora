@@ -6,8 +6,10 @@ use std::path::Path;
 use crate::config::Settings;
 use crate::run::{sh_quote, Cmd};
 
-/// Pattern kept by the sparse checkout (non-cone mode, gitignore syntax).
-const SPARSE_PATTERNS: &[&str] = &["/.devcontainer/", "/.devcontainer.json"];
+/// Paths kept by the sparse checkout (non-cone mode, gitignore syntax): the
+/// devcontainer config, plus `.env.example` as a template for the `.env`
+/// that pandora loads into sessions.
+const SPARSE_PATTERNS: &[&str] = &["/.devcontainer/", "/.devcontainer.json", "/.env.example"];
 
 /// Turn `name`, `owner/name` or a full URL into a cloneable SSH URL.
 pub fn resolve_url(spec: &str, settings: &Settings) -> Result<String> {
@@ -111,6 +113,12 @@ pub fn pull_sparse(dir: &Path) -> Result<()> {
             dir.display()
         );
     }
+    // Re-apply the patterns so clones made by older versions pick up new paths.
+    Cmd::new("git")
+        .current_dir(dir)
+        .args(["sparse-checkout", "set", "--no-cone"])
+        .args(SPARSE_PATTERNS)
+        .live()?;
     Cmd::new("git")
         .current_dir(dir)
         .args(["pull", "--ff-only"])

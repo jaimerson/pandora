@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::config::{self, Settings};
 use crate::devcontainer::{self, container_name, network_name, volume_name, OverrideInput};
 use crate::run::{sh_join, sh_quote, Cmd};
-use crate::{git, handoff, image, ports, tmux};
+use crate::{dotenv, git, handoff, image, ports, tmux};
 
 pub const RESUME_PROMPT: &str = "We are resuming after a pause. Read .pandora/HANDOFF.md (if present) and your memory, then give me a short summary of where we left off and what comes next.";
 
@@ -210,7 +210,7 @@ pub fn start(o: StartOpts) -> Result<()> {
     }
 
     println!("» starting container");
-    up(&o.session, &cwd, &ov, true)?;
+    up(&o.session, &cwd, &ov, true, &[])?;
     let ctr = container_name(&o.session);
     let who = whoami(&o.session)?;
 
@@ -256,6 +256,8 @@ pub fn start(o: StartOpts) -> Result<()> {
         .context("cloning inside the container failed")?;
 
     install_credentials(&ctr, &who, &workdir)?;
+    let vars = project_env(&cwd);
+    install_dotenv(&ctr, &who, &vars)?;
     pin_claude(&ctr);
 
     println!("» running lifecycle hooks");
@@ -265,6 +267,7 @@ pub fn start(o: StartOpts) -> Result<()> {
         .arg("--override-config")
         .arg(&ov)
         .args(["--id-label", &id_label(&o.session)])
+        .args(dotenv::remote_env_args(&vars))
         .live();
     if let Err(e) = hooks {
         eprintln!("warning: a lifecycle hook failed: {e:#}");
@@ -287,13 +290,21 @@ pub fn start(o: StartOpts) -> Result<()> {
     Ok(())
 }
 
-fn up(session: &str, host_dir: &Path, ov: &Path, skip_hooks: bool) -> Result<()> {
+/// `env` reaches the lifecycle hooks that `up` runs.
+fn up(
+    session: &str,
+    host_dir: &Path,
+    ov: &Path,
+    skip_hooks: bool,
+    env: &[(String, String)],
+) -> Result<()> {
     let mut c = Cmd::new("devcontainer")
         .args(["up", "--workspace-folder"])
         .arg(host_dir)
         .arg("--override-config")
         .arg(ov)
-        .args(["--id-label", &id_label(session)]);
+        .args(["--id-label", &id_label(session)])
+        .args(dotenv::remote_env_args(env));
     if skip_hooks {
         c = c.arg("--skip-post-create");
     }
@@ -488,14 +499,55 @@ pub fn pin_claude(ctr: &str) {
     }
 }
 
+/// Where the project's `.env` variables are written inside the container.
+const DOTENV_FILE: &str = ".config/pandora/dotenv";
+
+/// Shell that loads the session's variables: the project's `.env` first, then
+/// pandora's tokens, so a `.env` entry cannot shadow them.
+pub const LOAD_ENV: &str = r#"for f in "$HOME/.config/pandora/dotenv" "$HOME/.config/pandora/env"; do if [ -f "$f" ]; then . "$f"; fi; done; "#;
+
+/// Variables from the project's `.env` on the host, with any problems reported.
+fn project_env(host_dir: &Path) -> Vec<(String, String)> {
+    let Some(parsed) = dotenv::load(host_dir) else {
+        return Vec::new();
+    };
+    for p in &parsed.problems {
+        eprintln!("warning: {}: {p} (skipped)", dotenv::FILE);
+    }
+    let n = parsed.vars.len();
+    println!(
+        "» loading {n} variable{} from {}",
+        if n == 1 { "" } else { "s" },
+        dotenv::FILE
+    );
+    parsed.vars
+}
+
+/// Write (or, with no variables, remove) the session's copy of `.env`.
+fn install_dotenv(ctr: &str, who: &Who, vars: &[(String, String)]) -> Result<()> {
+    let path = format!("{}/{DOTENV_FILE}", who.home);
+    if vars.is_empty() {
+        return Cmd::new("docker")
+            .args([
+                "exec",
+                "-u",
+                &format!("{}:{}", who.uid, who.gid),
+                ctr,
+                "rm",
+                "-f",
+                &path,
+            ])
+            .read()
+            .map(|_| ());
+    }
+    put_file(ctr, who, &path, dotenv::render(vars).as_bytes(), false)
+}
+
 /// The shell line a tmux window runs to talk to Claude in the session.
 pub fn claude_line(session: &str, workdir: &str, extra: &[&str]) -> String {
     let mut first = vec!["claude", "--dangerously-skip-permissions"];
     first.extend_from_slice(extra);
-    let mut inner = format!(
-        "cd {} || exit 1; if [ -f \"$HOME/.config/pandora/env\" ]; then . \"$HOME/.config/pandora/env\"; fi; ",
-        sh_quote(workdir)
-    );
+    let mut inner = format!("cd {} || exit 1; {LOAD_ENV}", sh_quote(workdir));
     if extra.is_empty() {
         inner.push_str(&format!("exec {}", sh_join(&first)));
     } else {
@@ -543,14 +595,18 @@ fn last_lines(text: &str, n: usize) -> String {
 
 pub fn resume(session: &str) -> Result<()> {
     let info = require(session)?;
+    // Re-read the project's `.env` on every resume so edits take effect. When
+    // the project directory is gone, the session keeps the copy it has.
+    let host = PathBuf::from(&info.host_dir);
+    let vars = host.is_dir().then(|| project_env(&host));
     if !info.running {
         // Every window of a stopped session is a leftover whose exec has ended.
         tmux::kill_windows(&tmux::all_windows_for(session));
         println!("» starting `{session}`");
         let ov = override_path(session);
-        let host = PathBuf::from(&info.host_dir);
         if ov.is_file() && host.is_dir() {
-            if let Err(e) = up(session, &host, &ov, false) {
+            let env = vars.as_deref().unwrap_or_default();
+            if let Err(e) = up(session, &host, &ov, false, env) {
                 // A failing postStart hook fails `up` after the container is
                 // already running. The session is still usable, so finish the
                 // resume rather than leave it half done.
@@ -566,6 +622,16 @@ pub fn resume(session: &str) -> Result<()> {
             Cmd::new("docker").args(["start", &info.id]).read()?;
         }
         ports::restore(session);
+    }
+    if let Some(vars) = &vars {
+        let refreshed =
+            whoami(session).and_then(|who| install_dotenv(&container_name(session), &who, vars));
+        if let Err(e) = refreshed {
+            eprintln!(
+                "warning: could not update the session's {}: {e:#}",
+                dotenv::FILE
+            );
+        }
     }
     pin_claude(&container_name(session));
     let open = tmux::windows_for(session);
@@ -593,7 +659,7 @@ pub fn shell(session: &str) -> Result<()> {
         bail!("`{session}` is stopped; run `pandora resume {session}` first");
     }
     let inner = format!(
-        "cd {} || exit 1; if [ -f \"$HOME/.config/pandora/env\" ]; then . \"$HOME/.config/pandora/env\"; fi; command -v bash >/dev/null && exec bash -l; exec sh -l",
+        "cd {} || exit 1; {LOAD_ENV}command -v bash >/dev/null && exec bash -l; exec sh -l",
         sh_quote(&info.workdir)
     );
     let line = window_line(session, &inner);

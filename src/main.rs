@@ -2,6 +2,7 @@ mod cli;
 mod config;
 mod devcontainer;
 mod doctor;
+mod dotenv;
 mod git;
 mod handoff;
 mod image;

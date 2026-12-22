@@ -174,8 +174,9 @@ Run `pandora doctor` at any time to check all of the above.
 ## Quick start
 
 ```sh
-pandora clone acme/widget          # sparse clone: only .devcontainer/ is checked out
+pandora clone acme/widget          # sparse clone: only .devcontainer/ and .env.example are checked out
 cd widget
+cp .env.example .env               # optional: fill in local values; sessions get them as environment variables
 pandora start fix-login            # build or pull the image, clone inside, open Claude in tmux
 pandora port add fix-login 3000    # localhost:3000 → port 3000 in the session
 pandora stop fix-login             # Claude saves its context, the container stops
@@ -197,8 +198,8 @@ To containerize a project you already have, run `pandora init .` in its director
 | `doctor` | Reports tools, agent, credentials and registry login. |
 | `init <name> [--public]` | Claude-guided scaffolding of a new repo (private by default), followed by a sparse clone into `./<name>`. |
 | `init .` | Claude studies the project in the current directory and adds a devcontainer to it, then offers to commit and push it. |
-| `clone <repo> [dir]` | Sparse clone of `.devcontainer/` / `.devcontainer.json`. `<repo>` can be `name`, `owner/name` or a URL. |
-| `update` | `git pull --ff-only` inside a sparse clone. |
+| `clone <repo> [dir]` | Sparse clone of `.devcontainer/` / `.devcontainer.json`, plus `.env.example` when the repo has one. `<repo>` can be `name`, `owner/name` or a URL. |
+| `update` | `git pull --ff-only` inside a sparse clone. It also adds paths newer pandora versions check out, such as `.env.example`, to clones made by older ones. |
 | `start <session> [--branch B] [--no-push] [--rebuild]` | Creates a new session from the current directory's config. Fails if there is no devcontainer config or the session already exists. |
 | `resume [session]` | Restarts a stopped session and reopens Claude with `--continue`. If Claude is still running, it focuses its window; windows whose Claude has exited are closed and replaced. Without a name, it picks the most recent session. |
 | `shell <session>` | Opens a login shell in the session, in a new tmux window. |
@@ -237,8 +238,18 @@ Each session costs:
    - forwards the ssh-agent socket;
    - attaches the session network.
 3. **Code.** The repo's `origin` is cloned inside the container, and your current branch is checked out (or created). Your git `user.name` and `user.email`, as resolved in the project directory, are set in the container so commits carry your identity. Nothing else from your git config is copied, since hooks and credential helpers usually point at host-only paths.
-4. **Hooks.** `onCreateCommand`, `postCreateCommand` and the other hooks run after the clone, so they can see the code.
-5. **Ports.** Each `forwardPorts` entry is forwarded automatically, through a small socat container on the session network. The host port matches the container port when it's free. If another session or program already holds it, pandora uses the next free port and tells you, so two sessions of the same app get `localhost:3000` and `localhost:3001`. Services must listen on `0.0.0.0` inside the container; a listener on `127.0.0.1` can't be reached through the forward.
+4. **Environment.** If the project directory on the host has a `.env` file, its variables are set in the session: in the Claude window, in `pandora shell` windows and in the lifecycle hooks. The supported syntax:
+   - `KEY=value` lines, with an optional `export` prefix and `#` comments;
+   - single quotes, which keep the value exactly as written;
+   - double quotes, which may span lines and understand `\n`, `\t`, `\"`, `\\` and `\$`.
+
+   `${VAR}` references are not expanded. Lines pandora can't read are skipped with a warning naming the line. `.env` is optional; without one, nothing is loaded.
+
+   **Token precedence.** pandora sets three variables of its own: `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`) and `GH_TOKEN`. In the Claude window, `pandora shell` windows and the stop's context save, pandora's values win over `.env` entries with the same names: the `.env` values load first and pandora's tokens are set after them. So Claude stays logged in and `gh` keeps your GitHub token even if your app's `.env` uses those names. Lifecycle hooks are different: they never receive pandora's tokens, so a hook sees whatever `.env` sets. To give your app a different GitHub token, use another variable name.
+
+   The copy in the container (`~/.config/pandora/dotenv`) is readable only by the session's user, and it is not part of the image.
+5. **Hooks.** `onCreateCommand`, `postCreateCommand` and the other hooks run after the clone, so they can see the code.
+6. **Ports.** Each `forwardPorts` entry is forwarded automatically, through a small socat container on the session network. The host port matches the container port when it's free. If another session or program already holds it, pandora uses the next free port and tells you, so two sessions of the same app get `localhost:3000` and `localhost:3001`. Services must listen on `0.0.0.0` inside the container; a listener on `127.0.0.1` can't be reached through the forward.
 
 **Stop and resume.**
 - `pandora stop`:
@@ -246,13 +257,14 @@ Each session costs:
   2. Runs a headless `claude --continue -p`, which saves the goal, status, decisions and next steps to Claude's memory and to `.pandora/HANDOFF.md`. The file is git-ignored locally. This usually takes under a minute, and pandora prints a progress line every 15 seconds. The save doesn't read your keyboard. Ctrl-C cancels the whole stop and leaves the session running; run `pandora resume` to reopen Claude, or `stop --force` to stop without saving.
   3. Stops the container. Transcripts, memory and uncommitted work all survive.
   4. Removes the session's port forwards, so their host ports are free while the session is down. pandora records them first.
-- `pandora resume` restarts the container, recreates its port forwards (on the same host ports if they're still free, otherwise the next free ones), and opens `claude --continue`, which reads the handoff first.
+- `pandora resume` reads `.env` again, so edits take effect and a deleted `.env` clears the session's copy. It then restarts the container, recreates its port forwards (on the same host ports if they're still free, otherwise the next free ones), and opens `claude --continue`, which reads the handoff first. A Claude window that is still running keeps the variables it started with.
 
 ## Isolation
 
 The only host resources a session sees are:
 - the ssh-agent socket;
 - your Claude and GitHub tokens, and your git name and email;
+- the variables in the project's `.env`;
 - whatever your project's own `devcontainer.json` mounts;
 - ports you forward explicitly.
 
