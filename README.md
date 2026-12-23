@@ -231,6 +231,10 @@ Each session costs:
 
 ## How a session works
 
+0. **Config check.** The image is built from the devcontainer config in your directory, but the code is cloned fresh from `origin`. These must match, so pandora first fetches `origin` and compares your `.devcontainer` with the branch the session will clone: `--branch`, your current branch, or origin's default branch if that branch isn't on origin.
+   - If a `pandora clone` checkout is simply behind and you haven't edited the config, pandora fast-forwards it, like `pandora update`, and says so.
+   - Otherwise, for example with local edits, a full checkout or a different branch, pandora warns and continues. Your files are never overwritten.
+   - If `origin` can't be reached, pandora warns that it couldn't check.
 1. **Image.** The tag is a hash of everything under `.devcontainer/`. pandora tries the local image first, then pulls from the registry. If neither exists, it runs `devcontainer build` with the Claude Code feature added, then pushes the result.
 2. **Container.** pandora runs `devcontainer up` with a generated override config. The override:
    - pins the image;
@@ -273,6 +277,7 @@ There is no egress firewall: sessions can reach the internet.
 ## Limitations
 
 - A Dockerfile build context outside `.devcontainer/` cannot be built from a sparse clone.
+- A session keeps the image it was created with. If the project's `.devcontainer` changes later, for example to add a service, existing sessions don't get the change, and their hooks may fail because a tool is missing (resume warns and continues). To use the new config, start a new session.
 - Docker Compose based devcontainer configs (`dockerComposeFile`) are not supported. This is deliberate: **a session's devcontainer should run its own services.** Install databases, caches and queues into the image and start them in `postStartCommand`:
 
   ```dockerfile

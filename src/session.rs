@@ -153,8 +153,7 @@ pub struct StartOpts {
 pub fn start(o: StartOpts) -> Result<()> {
     check_name(&o.session)?;
     let cwd = std::env::current_dir()?;
-    let located = devcontainer::locate(&cwd)?;
-    let original = devcontainer::read(&located.file)?;
+    devcontainer::locate(&cwd)?;
 
     if find(&o.session)?.is_some() {
         bail!(
@@ -162,6 +161,26 @@ pub fn start(o: StartOpts) -> Result<()> {
             o.session
         );
     }
+
+    // The image comes from the config here, the code from a fresh clone of
+    // origin: make sure the two agree before building anything.
+    let wanted = o.branch.clone().or_else(|| git::current_branch(&cwd));
+    match git::sync_config(&cwd, wanted.as_deref()) {
+        git::ConfigSync::Current => {}
+        git::ConfigSync::Updated(r) => {
+            println!("» updated the devcontainer config here to match {r}")
+        }
+        git::ConfigSync::Differs(r) => eprintln!(
+            "warning: the devcontainer config here differs from {r}, which the session will clone.\n\
+             The image is built from this directory, so it may not match the code: a hook may need a tool the image lacks.\n\
+             To fix it, run `pandora update` (or `git pull`) here, or push your local config changes, then start again."
+        ),
+        git::ConfigSync::Unknown(why) => {
+            eprintln!("warning: could not check the devcontainer config against origin: {why}")
+        }
+    }
+    let located = devcontainer::locate(&cwd)?;
+    let original = devcontainer::read(&located.file)?;
 
     let url = git::to_ssh(&git::origin_url(&cwd)?);
     let repo = git::repo_name(&url);
@@ -614,7 +633,9 @@ pub fn resume(session: &str) -> Result<()> {
                     return Err(e);
                 }
                 eprintln!(
-                    "warning: a lifecycle hook (postStartCommand or similar) failed; continuing anyway.\n{}",
+                    "warning: a lifecycle hook (postStartCommand or similar) failed; continuing anyway.\n{}\n\
+                     note: a session keeps the image it was created with. If the project's .devcontainer changed since \
+                     (for example, to add a service), its hooks may need tools this image lacks; start a new session to get the new image.",
                     last_lines(&format!("{e:#}"), 15)
                 );
             }

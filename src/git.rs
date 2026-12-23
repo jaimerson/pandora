@@ -164,6 +164,76 @@ pub fn identity_script(pairs: &[(String, String)]) -> String {
     })
 }
 
+/// Paths that make up the devcontainer config.
+const CONFIG_PATHS: &[&str] = &[".devcontainer", ".devcontainer.json"];
+
+/// How the config in a project directory compares with the branch a new
+/// session will clone.
+#[derive(Debug, PartialEq)]
+pub enum ConfigSync {
+    /// Same as `origin/<branch>`.
+    Current,
+    /// Was behind; fast-forwarded to the named ref.
+    Updated(String),
+    /// Differs from the named ref and could not be updated safely.
+    Differs(String),
+    /// The comparison itself failed; the reason.
+    Unknown(String),
+}
+
+/// Compare the config in `dir` with what the session will clone: `branch` on
+/// origin when it exists there, otherwise origin's default branch. A pandora
+/// sparse clone that is simply behind is fast-forwarded.
+pub fn sync_config(dir: &Path, branch: Option<&str>) -> ConfigSync {
+    let git = |args: &[&str]| Cmd::new("git").current_dir(dir).args(args.to_vec());
+    if let Err(e) = git(&["fetch", "--quiet", "origin"]).read() {
+        return ConfigSync::Unknown(format!("could not fetch origin: {e:#}"));
+    }
+    let Some(target) = clone_ref(dir, branch) else {
+        return ConfigSync::Unknown("could not tell which branch origin defaults to".into());
+    };
+    let same = |r: &str| {
+        let mut a = vec!["diff", "--quiet", r, "--"];
+        a.extend_from_slice(CONFIG_PATHS);
+        git(&a).succeeds()
+    };
+    if same(&target) {
+        return ConfigSync::Current;
+    }
+    let upstream = git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+        .read()
+        .unwrap_or_default();
+    if is_sparse(dir)
+        && upstream == target
+        && same("HEAD")
+        && git(&["merge", "--ff-only", "--quiet", &target]).succeeds()
+    {
+        return ConfigSync::Updated(target);
+    }
+    ConfigSync::Differs(target)
+}
+
+/// `origin/<branch>` if it exists, otherwise origin's default branch.
+fn clone_ref(dir: &Path, branch: Option<&str>) -> Option<String> {
+    let git = |args: &[&str]| Cmd::new("git").current_dir(dir).args(args.to_vec());
+    if let Some(b) = branch {
+        let r = format!("refs/remotes/origin/{b}");
+        if git(&["rev-parse", "--verify", "--quiet", &r]).succeeds() {
+            return Some(format!("origin/{b}"));
+        }
+    }
+    let head = || {
+        git(&["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
+            .read()
+            .ok()
+    };
+    let full = head().or_else(|| {
+        git(&["remote", "set-head", "origin", "--auto"]).succeeds();
+        head()
+    })?;
+    full.strip_prefix("refs/remotes/").map(str::to_string)
+}
+
 pub fn current_branch(dir: &Path) -> Option<String> {
     Cmd::new("git")
         .current_dir(dir)
@@ -176,6 +246,71 @@ pub fn current_branch(dir: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sh(dir: &Path, script: &str) {
+        let ok = std::process::Command::new("sh")
+            .args(["-c", script])
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "failed: {script}");
+    }
+
+    #[test]
+    fn sync_config_tracks_the_cloned_branch() {
+        let root = std::env::temp_dir().join(format!("pandora-sync-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        sh(
+            &root,
+            "git init -q -b main w && cd w && mkdir .devcontainer && echo 1 > .devcontainer/devcontainer.json \
+             && echo a > app.txt && git add -A && git commit -qm one && git clone -q --bare . ../o.git \
+             && git remote add origin ../o.git",
+        );
+        let url = format!("file://{}", root.join("o.git").display());
+        let c = root.join("c");
+        sparse_clone(&url, &c).unwrap();
+        assert_eq!(sync_config(&c, Some("main")), ConfigSync::Current);
+
+        // Upstream changes the config: a clean sparse clone fast-forwards.
+        sh(&root, "cd w && echo 2 > .devcontainer/devcontainer.json && git commit -qam two && git push -q origin main");
+        assert_eq!(
+            sync_config(&c, Some("main")),
+            ConfigSync::Updated("origin/main".into())
+        );
+        let now = std::fs::read_to_string(c.join(".devcontainer/devcontainer.json")).unwrap();
+        assert_eq!(now.trim(), "2");
+
+        // An unknown branch falls back to origin's default.
+        assert_eq!(sync_config(&c, Some("not-on-origin")), ConfigSync::Current);
+
+        // Local edits are never overwritten.
+        sh(&root, "cd w && echo 3 > .devcontainer/devcontainer.json && git commit -qam three && git push -q origin main");
+        std::fs::write(c.join(".devcontainer/devcontainer.json"), "local\n").unwrap();
+        assert_eq!(
+            sync_config(&c, Some("main")),
+            ConfigSync::Differs("origin/main".into())
+        );
+        let kept = std::fs::read_to_string(c.join(".devcontainer/devcontainer.json")).unwrap();
+        assert_eq!(kept, "local\n");
+
+        // No reachable origin: reported, not fatal.
+        sh(
+            &root,
+            "git init -q -b main lone && cd lone && git remote add origin /nonexistent/repo.git",
+        );
+        assert!(matches!(
+            sync_config(&root.join("lone"), None),
+            ConfigSync::Unknown(_)
+        ));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn identity_script_quotes_values() {
