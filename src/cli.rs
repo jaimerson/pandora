@@ -79,6 +79,12 @@ pub enum Command {
     Doctor,
     /// Interactive first-time setup: install tools, write config, store the Claude token.
     Setup,
+    /// Add pandora's Claude Code skills to .claude/skills/ in this directory.
+    InstallClaudeSkills {
+        /// Replace files that differ from this version's, losing local edits.
+        #[arg(long)]
+        force: bool,
+    },
     /// Show disk usage of sessions, workspaces and cached images.
     Stats,
     /// Manage the local image cache.
@@ -174,6 +180,15 @@ mod tests {
         assert!(matches!(c.command, Command::Stop { session: None, .. }));
         let c = Cli::try_parse_from(["pandora", "init", "."]).unwrap();
         assert!(matches!(c.command, Command::Init { name, .. } if name == "."));
+    }
+
+    #[test]
+    fn parses_install_claude_skills() {
+        let c = Cli::try_parse_from(["pandora", "install-claude-skills"]).unwrap();
+        assert!(matches!(
+            c.command,
+            Command::InstallClaudeSkills { force: false }
+        ));
     }
 
     #[test]

@@ -208,9 +208,23 @@ To containerize a project you already have, run `pandora init .` in its director
 | `list` | Lists sessions with their state, repo and forwarded ports. |
 | `port add <session> HOST[:CONTAINER]` | Forwards `127.0.0.1:HOST` on the host into the session. Unlike automatic forwards, it fails instead of moving if `HOST` is taken or held by another session. |
 | `port ls [session]` / `port rm <session> HOST` | Lists or removes forwards. |
+| `install-claude-skills [--force]` | Adds pandora's [Claude Code skills](#supervising-several-sessions-with-claude) to `.claude/skills/` in the current directory. Files you have edited are kept unless you pass `--force`. |
 | `stats` | Shows disk usage per session (container and workspace), the image cache, pandora state, and Docker's build cache. |
 | `cache prune [-y]` | Removes cached images that no session uses, after asking for confirmation. Registry copies stay. |
 | `system prune [--force]` | **Deletes everything pandora created on this machine.** You must type `delete everything` to confirm. |
+
+## Supervising several sessions with Claude
+
+```sh
+cd my-project
+pandora install-claude-skills
+```
+
+This adds the `supervising-pandora-sessions` skill to `./.claude/skills/`. With it, a Claude Code session on the host, running inside tmux, can act as a supervisor: it groups GitHub issues, starts a pandora session for each group, relays questions between you and the agents, reviews their pull requests, and picks the work up again days later. Ask it, for example, to "act as a supervisor and implement issues 12, 15 and 18 with pandora sessions".
+
+- Commit `.claude/skills/` to share the skill with the project, or run the command in your home directory to have it in every project.
+- The skill belongs to the pandora version that installed it. After updating pandora, run the command again. It refuses to replace files that differ, whether you edited them or they come from another version; `--force` replaces them.
+- The agents are told not to merge, deploy or comment on GitHub, but these are instructions, not enforcement: sessions run without permission prompts and with your GitHub token.
 
 ## Disk usage and cleanup
 
@@ -309,6 +323,8 @@ This repo has its own `.devcontainer` (Rust, Node, docker-in-docker, tmux and th
 ```sh
 pandora clone <owner>/pandora && cd pandora && pandora start dev
 ```
+
+The skills that `install-claude-skills` copies live in `src/skills/` and are compiled into the binary; a new file must also be listed in `src/skills.rs` (a test checks it).
 
 Run the checks with `cargo test` and `cargo clippy --all-targets -- -D warnings`.
 

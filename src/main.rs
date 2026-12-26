@@ -12,6 +12,7 @@ mod prompt;
 mod run;
 mod session;
 mod setup;
+mod skills;
 mod storage;
 mod tmux;
 
@@ -126,6 +127,7 @@ fn dispatch(cli: Cli) -> Result<()> {
         },
         Command::Doctor => doctor::run(),
         Command::Setup => setup::run(),
+        Command::InstallClaudeSkills { force } => skills::install(force),
         Command::Stats => storage::stats(),
         Command::Cache {
             action: CacheAction::Prune { yes },
