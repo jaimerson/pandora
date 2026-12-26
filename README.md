@@ -174,7 +174,7 @@ Run `pandora doctor` at any time to check all of the above.
 ## Quick start
 
 ```sh
-pandora clone acme/widget          # sparse clone: only .devcontainer/ and .env.example are checked out
+pandora clone acme/widget          # sparse clone: only the devcontainer config and a few project files
 cd widget
 cp .env.example .env               # optional: fill in local values; sessions get them as environment variables
 pandora start fix-login            # build or pull the image, clone inside, open Claude in tmux
@@ -198,8 +198,8 @@ To containerize a project you already have, run `pandora init .` in its director
 | `doctor` | Reports tools, agent, credentials and registry login. |
 | `init <name> [--public]` | Claude-guided scaffolding of a new repo (private by default), followed by a sparse clone into `./<name>`. |
 | `init .` | Claude studies the project in the current directory and adds a devcontainer to it, then offers to commit and push it. |
-| `clone <repo> [dir]` | Sparse clone of `.devcontainer/` / `.devcontainer.json`, plus `.env.example` when the repo has one. `<repo>` can be `name`, `owner/name` or a URL. |
-| `update` | `git pull --ff-only` inside a sparse clone. It also adds paths newer pandora versions check out, such as `.env.example`, to clones made by older ones. |
+| `clone <repo> [dir]` | Sparse clone of `.devcontainer/` / `.devcontainer.json`, plus whichever of `.env.example`, `.gitignore`, the README, `.claude/` and `CLAUDE.md` the repo has. `.gitignore` keeps your `.env` and keys out of `git status`; the README and Claude files are for running Claude on the host in that directory. `<repo>` can be `name`, `owner/name` or a URL. |
+| `update` | `git pull --ff-only` inside a sparse clone. It also adds paths newer pandora versions check out, such as `.env.example`, to clones made by older ones. Local edits to those files are kept. |
 | `start <session> [--branch B] [--no-push] [--rebuild]` | Creates a new session from the current directory's config. Fails if there is no devcontainer config or the session already exists. |
 | `resume [session]` | Restarts a stopped session and reopens Claude with `--continue`. If Claude is still running, it focuses its window; windows whose Claude has exited are closed and replaced. Without a name, it picks the most recent session. |
 | `shell <session>` | Opens a login shell in the session, in a new tmux window. |

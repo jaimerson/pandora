@@ -7,9 +7,21 @@ use crate::config::Settings;
 use crate::run::{sh_quote, Cmd};
 
 /// Paths kept by the sparse checkout (non-cone mode, gitignore syntax): the
-/// devcontainer config, plus `.env.example` as a template for the `.env`
-/// that pandora loads into sessions.
-const SPARSE_PATTERNS: &[&str] = &["/.devcontainer/", "/.devcontainer.json", "/.env.example"];
+/// devcontainer config; `.env.example` as a template for the `.env` that
+/// pandora loads into sessions; `.gitignore`, so that `.env` and keys stay
+/// out of `git status`; the top-level README, in any case and extension; and
+/// the project's Claude settings and instructions, for running Claude on the
+/// host in this directory. Any that are missing are skipped.
+const SPARSE_PATTERNS: &[&str] = &[
+    "/.devcontainer/",
+    "/.devcontainer.json",
+    "/.env.example",
+    "/.gitignore",
+    "/[Rr][Ee][Aa][Dd][Mm][Ee]",
+    "/[Rr][Ee][Aa][Dd][Mm][Ee].*",
+    "/.claude/",
+    "/CLAUDE.md",
+];
 
 /// Turn `name`, `owner/name` or a full URL into a cloneable SSH URL.
 pub fn resolve_url(spec: &str, settings: &Settings) -> Result<String> {
