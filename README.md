@@ -275,7 +275,7 @@ Each session costs:
   2. Runs a headless `claude --continue -p`, which saves the goal, status, decisions and next steps to Claude's memory and to `.pandora/HANDOFF.md`. The file is git-ignored locally. This usually takes under a minute, and pandora prints a progress line every 15 seconds. The save doesn't read your keyboard. Ctrl-C cancels the whole stop and leaves the session running; run `pandora resume` to reopen Claude, or `stop --force` to stop without saving.
   3. Stops the container. Transcripts, memory and uncommitted work all survive.
   4. Removes the session's port forwards, so their host ports are free while the session is down. pandora records them first.
-- `pandora resume` reads `.env` again, so edits take effect and a deleted `.env` clears the session's copy. It then restarts the container, recreates its port forwards (on the same host ports if they're still free, otherwise the next free ones), and opens `claude --continue`, which reads the handoff first. A Claude window that is still running keeps the variables it started with.
+- `pandora resume` reads `.env` again, so edits take effect and a deleted `.env` clears the session's copy. It then restarts the container, recreates its port forwards (on the same host ports if they're still free, otherwise the next free ones), and opens `claude --continue`, which reads the handoff first. A Claude window that is still running keeps the variables it started with. A stopped session also follows your current ssh agent: what the container mounts is a link that `resume` re-points, so a new socket path after a new login or reboot doesn't matter. A session started without an agent has no mount, and `resume` can't add one.
 
 ## Isolation
 

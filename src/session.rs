@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::config::{self, Settings};
 use crate::devcontainer::{self, container_name, network_name, volume_name, OverrideInput};
 use crate::run::{sh_join, sh_quote, Cmd};
-use crate::{dotenv, git, handoff, image, ports, tmux};
+use crate::{agent, dotenv, git, handoff, image, ports, tmux};
 
 pub const RESUME_PROMPT: &str = "We are resuming after a pause. Read .pandora/HANDOFF.md (if present) and your memory, then give me a short summary of where we left off and what comes next.";
 
@@ -143,6 +143,42 @@ fn override_path(session: &str) -> PathBuf {
         .join("override.json")
 }
 
+/// The session's symlink to the host's agent, which is what gets mounted.
+fn agent_link(session: &str) -> PathBuf {
+    override_path(session).with_file_name("ssh-agent.sock")
+}
+
+/// Before a stopped session starts: make whatever it mounts as its agent socket
+/// exist, and point it at the agent that is live now.
+fn refresh_agent(session: &str, container: &str) -> Result<()> {
+    // macOS mounts a fixed path inside Docker's VM; there is nothing to refresh.
+    if cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    // The container's own record: `override.json` is ignored once it exists.
+    let format = format!(
+        r#"{{{{range .HostConfig.Mounts}}}}{{{{if eq .Target "{}"}}}}{{{{.Source}}}}{{{{end}}}}{{{{end}}}}"#,
+        devcontainer::AGENT_IN_CONTAINER
+    );
+    let out = Cmd::new("docker")
+        .args(["inspect", "--format", &format, container])
+        .read()?;
+    let mounted = out.trim();
+    if mounted.is_empty() {
+        return Ok(());
+    }
+    let agent = ssh_agent_source();
+    if agent.is_none() {
+        eprintln!("warning: no ssh agent found (SSH_AUTH_SOCK); git over ssh may not work inside the session");
+    }
+    let mounted = Path::new(mounted);
+    agent::prepare(
+        mounted,
+        agent.as_deref().map(Path::new),
+        mounted == agent_link(session),
+    )
+}
+
 pub struct StartOpts {
     pub session: String,
     pub branch: Option<String>,
@@ -202,6 +238,17 @@ pub fn start(o: StartOpts) -> Result<()> {
     if agent.is_none() {
         eprintln!("warning: no ssh agent found (SSH_AUTH_SOCK); cloning private repos will fail");
     }
+    let ov = override_path(&o.session);
+    std::fs::create_dir_all(ov.parent().expect("has parent"))?;
+    // Mount a link, not the socket itself, so `resume` can follow a new agent.
+    let agent = match agent {
+        Some(sock) if !cfg!(target_os = "macos") => {
+            let link = agent_link(&o.session);
+            agent::prepare(&link, Some(Path::new(&sock)), true)?;
+            Some(link.to_string_lossy().into_owned())
+        }
+        other => other,
+    };
     let host_dir = cwd.to_string_lossy().into_owned();
     let cfg = devcontainer::make_override(
         &original,
@@ -214,8 +261,6 @@ pub fn start(o: StartOpts) -> Result<()> {
             ssh_agent: agent.as_deref(),
         },
     );
-    let ov = override_path(&o.session);
-    std::fs::create_dir_all(ov.parent().expect("has parent"))?;
     std::fs::write(&ov, serde_json::to_vec_pretty(&cfg)?)?;
 
     let net = network_name(&o.session);
@@ -622,6 +667,9 @@ pub fn resume(session: &str) -> Result<()> {
         // Every window of a stopped session is a leftover whose exec has ended.
         tmux::kill_windows(&tmux::all_windows_for(session));
         println!("» starting `{session}`");
+        if let Err(e) = refresh_agent(session, &info.id) {
+            eprintln!("warning: could not refresh the ssh agent mount: {e:#}");
+        }
         let ov = override_path(session);
         if ov.is_file() && host.is_dir() {
             let env = vars.as_deref().unwrap_or_default();
